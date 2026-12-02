@@ -120,75 +120,85 @@ image include only the lightweight detectors.
 
 ## Results
 
-> **These results predate the latest detector changes.** Since this run the
-> code has gained: a validation window (the last 61 days of the training
-> period, separate injection seeds 1000-1004) that picks each detector's
-> score orientation (`abs`, or `@under` = only consumption below expectation,
-> for `forecast`, `chronos`, `autoencoder` and `matrix_profile`; plus a sign
-> flip); rule R8 (day's profile vs the meter's own trailing 30-day shape,
-> aimed at f6); and validation-weighted (`ensemble_weighted`) and top-3
-> (`ensemble_top3`) ensembles. A re-run with `gridpulse evaluate --seeds 5`
-> was started but stopped because the machine ran low on memory, so the
-> table below is still the previous run and does not reflect those changes.
-
 Copied verbatim from [`reports/results.md`](reports/results.md) (67 of 84
 meters kept, 17 dropped for having fewer than 60 valid training days or
 fewer than 30 valid evaluation days; 16,967 training and 8,047 evaluation
 valid meter-days; 3,773 evaluation meter-days excluded as outage or gap
-days; no detector skipped; Chronos-Bolt downloaded and ran on CPU).
+days). Reproduce with:
+
+```bash
+gridpulse evaluate --seeds 5 --detectors random,drop30,rules,iforest,ecod,copod,peer,forecast,autoencoder
+```
+
+**`chronos` and `matrix_profile` are not in this run.** With the validation
+pass they need more memory than the 16 GB development machine had free.
+Their last results, from the run before validation existed, were below
+chance (meter-day PR-AUC 0.019 and 0.021). They are still available via
+`--detectors`.
 
 | Detector | Day PR-AUC | Day ROC-AUC | Day VUS-PR | Meter PR-AUC | Meter ROC-AUC | P@5% meters | Detected | Median delay (d) |
 |---|---|---|---|---|---|---|---|---|
-| rules | 0.081 ± 0.032 | 0.722 ± 0.080 | 0.075 ± 0.026 | 0.206 ± 0.067 | 0.640 ± 0.087 | 0.100 ± 0.137 | 0.657 ± 0.128 | 0.7 ± 1.1 |
-| ecod | 0.069 ± 0.024 | 0.736 ± 0.096 | 0.069 ± 0.022 | 0.227 ± 0.074 | 0.689 ± 0.042 | 0.200 ± 0.112 | 0.457 ± 0.064 | 2.2 ± 4.9 |
-| copod | 0.066 ± 0.022 | 0.732 ± 0.082 | 0.066 ± 0.019 | 0.221 ± 0.073 | 0.697 ± 0.058 | 0.050 ± 0.112 | 0.457 ± 0.120 | 2.8 ± 4.9 |
-| iforest | 0.061 ± 0.019 | 0.749 ± 0.086 | 0.062 ± 0.017 | 0.216 ± 0.092 | 0.696 ± 0.077 | 0.100 ± 0.224 | 0.429 ± 0.101 | 4.2 ± 6.3 |
-| ensemble | 0.054 ± 0.016 | 0.718 ± 0.076 | 0.055 ± 0.015 | 0.195 ± 0.067 | 0.663 ± 0.069 | 0.100 ± 0.137 | 0.343 ± 0.078 | 6.7 ± 4.7 |
+| ensemble_top3 | 0.079 ± 0.029 | 0.747 ± 0.090 | 0.076 ± 0.026 | 0.221 ± 0.066 | 0.690 ± 0.063 | 0.050 ± 0.112 | 0.543 ± 0.156 | 0.4 ± 0.9 |
+| rules | 0.078 ± 0.029 | 0.718 ± 0.069 | 0.072 ± 0.024 | 0.201 ± 0.079 | 0.624 ± 0.085 | 0.100 ± 0.137 | 0.714 ± 0.143 | 1.0 ± 1.2 |
+| ensemble_weighted | 0.074 ± 0.032 | 0.759 ± 0.092 | 0.074 ± 0.029 | 0.216 ± 0.038 | 0.704 ± 0.054 | 0.050 ± 0.112 | 0.600 ± 0.156 | 4.8 ± 4.5 |
+| ecod | 0.070 ± 0.028 | 0.737 ± 0.106 | 0.070 ± 0.025 | 0.234 ± 0.072 | 0.710 ± 0.045 | 0.150 ± 0.137 | 0.486 ± 0.078 | 2.8 ± 4.8 |
+| ensemble_all | 0.070 ± 0.030 | 0.758 ± 0.093 | 0.071 ± 0.027 | 0.205 ± 0.042 | 0.699 ± 0.057 | 0.050 ± 0.112 | 0.600 ± 0.156 | 7.0 ± 5.1 |
+| copod | 0.068 ± 0.023 | 0.734 ± 0.088 | 0.068 ± 0.020 | 0.226 ± 0.075 | 0.704 ± 0.059 | 0.100 ± 0.137 | 0.514 ± 0.128 | 0.4 ± 0.9 |
+| iforest | 0.062 ± 0.019 | 0.753 ± 0.087 | 0.062 ± 0.017 | 0.237 ± 0.125 | 0.704 ± 0.077 | 0.100 ± 0.224 | 0.429 ± 0.101 | 4.6 ± 6.3 |
+| ensemble | 0.059 ± 0.019 | 0.722 ± 0.079 | 0.060 ± 0.018 | 0.208 ± 0.065 | 0.661 ± 0.055 | 0.100 ± 0.137 | 0.457 ± 0.235 | 4.6 ± 4.0 |
 | drop30 | 0.051 ± 0.014 | 0.668 ± 0.038 | 0.052 ± 0.013 | 0.188 ± 0.088 | 0.607 ± 0.116 | 0.150 ± 0.224 | 0.629 ± 0.078 | 2.7 ± 2.6 |
+| autoencoder | 0.047 ± 0.016 | 0.640 ± 0.077 | 0.049 ± 0.015 | 0.176 ± 0.050 | 0.518 ± 0.145 | 0.200 ± 0.112 | 0.314 ± 0.156 | 4.0 ± 3.2 |
 | peer | 0.045 ± 0.023 | 0.665 ± 0.065 | 0.049 ± 0.024 | 0.231 ± 0.157 | 0.628 ± 0.117 | 0.200 ± 0.326 | 0.343 ± 0.239 | 12.0 ± 8.2 |
-| ensemble_all | 0.039 ± 0.012 | 0.665 ± 0.060 | 0.042 ± 0.010 | 0.183 ± 0.055 | 0.616 ± 0.058 | 0.050 ± 0.112 | 0.229 ± 0.078 | 11.7 ± 10.7 |
 | forecast | 0.028 ± 0.003 | 0.570 ± 0.059 | 0.032 ± 0.003 | 0.174 ± 0.056 | 0.573 ± 0.151 | 0.100 ± 0.137 | 0.314 ± 0.064 | 18.3 ± 5.2 |
 | random | 0.024 ± 0.006 | 0.522 ± 0.037 | 0.027 ± 0.007 | 0.158 ± 0.016 | 0.505 ± 0.077 | 0.200 ± 0.112 | 0.600 ± 0.275 | 8.7 ± 4.3 |
-| matrix_profile | 0.021 ± 0.008 | 0.412 ± 0.082 | 0.025 ± 0.008 | 0.212 ± 0.114 | 0.585 ± 0.067 | 0.200 ± 0.209 | 0.057 ± 0.128 | 4.5 |
-| chronos | 0.019 ± 0.005 | 0.390 ± 0.038 | 0.022 ± 0.005 | 0.178 ± 0.075 | 0.552 ± 0.062 | 0.100 ± 0.137 | 0.200 ± 0.078 | 0.4 ± 0.9 |
-| autoencoder | 0.017 ± 0.003 | 0.360 ± 0.077 | 0.020 ± 0.003 | 0.176 ± 0.102 | 0.560 ± 0.103 | 0.050 ± 0.112 | 0.143 ± 0.101 | 1.4 ± 1.1 |
 
-**Winner:** `rules`, with meter-day PR-AUC 0.081 ± 0.032, against `ecod` at
-0.069 ± 0.024: a lead of 0.012, smaller than one standard deviation. The
-random floor is 0.024 and the 30-day-drop floor is 0.051. The ranking
-depends on the metric. ECOD, COPOD and IForest have higher meter-day
-ROC-AUC (0.73–0.75) and meter-level PR-AUC than `rules`, and `peer` has the
-highest meter-level PR-AUC (0.231 ± 0.157, very noisy). The service
-defaults to `rules` (`GRIDPULSE_DETECTOR`), which is also the most
-interpretable.
+**Winner:** `ensemble_top3` (rank average of `copod`, `ecod` and `rules`,
+picked on validation) with meter-day PR-AUC 0.079 ± 0.029, against `rules`
+at 0.078 ± 0.029: a statistical tie. The random floor is 0.024 and the
+30-day-drop floor is 0.051. The service keeps `rules` as its default
+(`GRIDPULSE_DETECTOR`): it ties the winner and every flag comes with a
+readable reason.
 
-What the numbers say:
+What changed against the previous run (same protocol, same seeds):
+
+* **Score orientation, chosen on validation.** A validation window (the last
+  61 days of training, injection seeds 1000-1004, never touching the
+  evaluation window) picks each detector's direction and sign. It flipped
+  the autoencoder, taking it from below chance (meter-day ROC-AUC 0.36,
+  PR-AUC 0.017) to above it (0.64, PR-AUC 0.047). For `forecast`, the
+  `@under` option did no better on validation, so it is unchanged.
+* **Validation-weighted ensembles help.** The old plain ensemble lost to its
+  best member. `ensemble_top3` and `ensemble_weighted` now match the best
+  single detector on PR-AUC and lead on meter-day ROC-AUC (0.75–0.76), and
+  `ensemble_all` rose from 0.039 to 0.070 PR-AUC once its members were
+  oriented correctly.
+* **R8 (profile-shape mismatch) did not solve f6.** Reversed-day attacks
+  stay below chance for every detector (ROC-AUC about 0.32–0.45), and
+  `rules` moved from 0.081 to 0.078 PR-AUC after the reweighting. Detecting
+  a reversed day order needs a different signal, such as week-level ordering
+  or day-of-week profiles.
+
+What the numbers say overall:
 
 * Every useful detector is weak in absolute terms. Precision at the top of
-  the ranking is about 0.1–0.2 at a prevalence of about 3 %.
-* Simple feature and rule methods beat the heavier ones. Matrix Profile,
-  the autoencoder and Chronos score **below chance** on meter-day ROC-AUC.
-  They flag *irregular* days, while most attacks make the profile *lower
-  and smoother*, which these residual and reconstruction scores treat as
-  easier. They are the only detectors that do better than chance on f6
-  (reversed day), which the feature methods miss (ROC-AUC about 0.35–0.42).
-* For the rule and feature detectors, f5 (flatten) and f2 (zero window) are
-  easy (ROC-AUC 0.86–0.98). f1, f3
-  and f4 are moderate. Per-attack results vary a lot between seeds because
-  each seed has only about seven injected meters.
-* The core ensemble does not beat its best member. Rank averaging dilutes
-  `rules` and `ecod` with the weaker `forecast`.
+  the ranking is about 0.05–0.2 at a prevalence of about 3 %.
+* Simple feature and rule methods beat the heavier ones, in line with
+  TSB-AD (NeurIPS 2024).
+* f5 (flatten) and f2 (zero window) are easy (ROC-AUC 0.87–0.98 for the top
+  detectors). f1, f3 and f4 are moderate. f6 is missed. Per-attack results
+  vary a lot between seeds because each seed has only about seven injected
+  meters.
 
 ![PR curves](reports/pr_curves.png)
 ![Per attack](reports/per_attack.png)
 
 **Real-data check.** `reports/results.md` lists the top-10 un-injected
-7-day windows flagged by `rules` in the evaluation period. All ten sit next
-to outage or gap days, and most have 55–82 % near-zero half-hours. In other
-words they look like partial occupancy or vacancy and outage edges
-(BR44 four times, MH17 and BR46 twice), and one falls in the Diwali week.
-None looks like an obvious theft pattern. This is the main false-positive
-mode a field team would see.
+7-day windows flagged by `ensemble_top3` in the evaluation period. Nine of
+ten sit next to outage or gap days, and most have 53–76 % near-zero
+half-hours, so they look like vacancy or partial occupancy and outage edges
+(MH17 four times, BR44 three times). The other is a consumption surge
+(BR19). None looks like an obvious theft pattern. This is the main
+false-positive mode a field team would see.
 
 ## Limitations
 
@@ -199,10 +209,12 @@ mode a field team would see.
   different, for example a gradual bypass or a meter that keeps a plausible
   shape. There are **no ground-truth theft labels**, so real-world precision
   is unknown.
-* Detector design was iterated once on seeds 0–1 of this same protocol:
-  the forecast residual was changed from absolute to relative after it
-  scored below chance, and the peer detector got a fallback for clusters
-  with fewer than 3 peers. There is no separate held-out protocol.
+* Detector design was iterated once on seeds 0–1 of the evaluation
+  protocol before the validation window existed: the forecast residual was
+  changed from absolute to relative after it scored below chance, and the
+  peer detector got a fallback for clusters with fewer than 3 peers. Later
+  choices (score orientation, ensemble membership and weights) were made on
+  the validation window only.
 * The evaluation period (Aug 2020 to Jan 2021) follows the COVID-19
   lockdown that falls inside the training year, so some drift is genuine
   behaviour change.
