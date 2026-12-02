@@ -508,7 +508,7 @@
   <!-- Upload card -->
   <div class="upload-card fade-up delay-1">
     <div class="upload-zone" id="drop-zone">
-      <input type="file" id="file-input" accept=".txt,.csv" />
+      <input type="file" id="file-input" accept=".txt,.csv,.parquet" />
       <div class="upload-icon">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#b6f542" stroke-width="1.8">
           <polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/>
@@ -525,8 +525,8 @@
         <input type="number" id="ctrl-meters" value="20" min="2" max="200" />
       </div>
       <div class="form-group">
-        <label>Contamination %</label>
-        <input type="number" id="ctrl-contam" value="5" min="1" max="30" step="0.5" />
+        <label>API Key</label>
+        <input type="password" id="ctrl-key" value="" autocomplete="off" placeholder="X-API-Key" />
       </div>
       <div class="form-group">
         <label>Alert Threshold</label>
@@ -535,7 +535,7 @@
       <div class="form-group" style="display:flex;align-items:flex-end;">
         <div style="flex:1;">
           <label>API Base URL</label>
-          <input type="text" id="ctrl-api" value="http://localhost:8000"
+          <input type="text" id="ctrl-api" value=""
             style="background:var(--bg-input);border:1px solid var(--border2);border-radius:var(--radius-sm);
                    color:var(--text-pri);font-family:var(--mono);font-size:12px;padding:8px 12px;
                    outline:none;width:100%;"/>
@@ -670,14 +670,28 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script>
-const API = () => document.getElementById('ctrl-api').value.replace(/\/$/, '');
+const apiInput = document.getElementById('ctrl-api');
+if (!apiInput.value) {
+  apiInput.value = location.protocol.startsWith('http') ? location.origin : 'http://localhost:8000';
+}
+const API = () => apiInput.value.replace(/\/$/, '');
+function apiFetch(path, opts = {}) {
+  const key = document.getElementById('ctrl-key').value;
+  const headers = Object.assign({}, opts.headers || {}, key ? { 'X-API-Key': key } : {});
+  return fetch(API() + path, Object.assign({}, opts, { headers }));
+}
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
 let pollTimer = null;
 let timelineChart = null, distChart = null, scatterChart = null;
 
 // ── API health check ─────────────────────────────────────
 async function checkHealth() {
   try {
-    const r = await fetch(API() + '/api/health');
+    const r = await fetch(API() + '/health');
     if (r.ok) {
       document.getElementById('api-dot').className = 'dot dot-green';
       document.getElementById('api-status-text').textContent = 'API Connected';
@@ -726,11 +740,10 @@ btnRun.addEventListener('click', async () => {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('n_meters', document.getElementById('ctrl-meters').value);
-  fd.append('contamination', document.getElementById('ctrl-contam').value / 100);
   fd.append('threshold', document.getElementById('ctrl-thresh').value);
 
   try {
-    const r = await fetch(API() + '/api/upload', { method: 'POST', body: fd });
+    const r = await apiFetch('/api/jobs', { method: 'POST', body: fd });
     if (!r.ok) throw new Error(await r.text());
     const { job_id } = await r.json();
     pollJob(job_id);
@@ -747,7 +760,7 @@ function pollJob(job_id) {
   clearInterval(pollTimer);
   pollTimer = setInterval(async () => {
     try {
-      const r  = await fetch(API() + '/api/status/' + job_id);
+      const r  = await apiFetch('/api/jobs/' + job_id);
       const d  = await r.json();
       showProgress(true, d.message, d.progress);
       if (d.status === 'done') {
@@ -763,7 +776,7 @@ function pollJob(job_id) {
         // 3. Reset the button
         btnRun.disabled = false;
         btnRun.textContent = 'Run Again';
-      } else if (d.status === 'error') {
+      } else if (d.status === 'failed') {
         clearInterval(pollTimer);
         showProgress(false);
         alert('Pipeline error: ' + d.error);
@@ -778,7 +791,7 @@ function pollJob(job_id) {
 async function loadResults(jobId) {
   try {
     // FIX 1: Use the API() function instead of the non-existent API_BASE_URL
-    const res = await fetch(`${API()}/api/summary/${jobId}`);
+    const res = await apiFetch(`/api/jobs/${jobId}/summary`);
     const summary = await res.json();
     
     // 1. Update simple stats
@@ -805,7 +818,7 @@ async function loadResults(jobId) {
 // FIX 2: You also need the loadAlerts function which was missing
 async function loadAlerts(jobId) {
   try {
-    const r = await fetch(`${API()}/api/alerts/${jobId}`);
+    const r = await apiFetch(`/api/jobs/${jobId}/alerts?limit=200`);
     const alerts = await r.json();
     renderAlerts(alerts, alerts.length);
     renderScatter(alerts);
@@ -922,7 +935,7 @@ function renderMeters(rows) {
     const col = r.max_score >= 0.7 ? '#ff6b6b' : r.max_score >= 0.4 ? '#ffb84d' : '#5b7fff';
     return `
       <div class="meter-row">
-        <span class="meter-id">M-${String(r.Meter_ID).padStart(3,'0')}</span>
+        <span class="meter-id">M-${esc(String(r.Meter_ID).padStart(3,'0'))}</span>
         <div class="meter-bar-bg">
           <div class="meter-bar-fill" style="width:${pct}%;background:${col};"></div>
         </div>
@@ -988,7 +1001,7 @@ function renderAlerts(rows, count) {
     }) : '—';
     return `<tr>
       <td style="color:var(--text-sec);font-family:var(--mono);font-size:11px;">${ts}</td>
-      <td><span class="meter-badge">M-${String(r.Meter_ID).padStart(3,'0')}</span></td>
+      <td><span class="meter-badge">M-${esc(String(r.Meter_ID).padStart(3,'0'))}</span></td>
       <td>
         <div class="risk-bar">
           <div class="risk-bar-bg"><div class="risk-bar-fill" style="width:${(score*100).toFixed(0)}%;background:${col};"></div></div>
@@ -997,7 +1010,7 @@ function renderAlerts(rows, count) {
       </td>
       <td style="font-family:var(--mono);font-size:11px;">${(r.Isolation_Forest_Score||0).toFixed(3)}</td>
       <td style="font-family:var(--mono);font-size:11px;">${(r.Rule_Score||0).toFixed(3)}</td>
-      <td><span class="reason-text" title="${r.Primary_Reason||''}">${r.Primary_Reason||'—'}</span></td>
+      <td><span class="reason-text" title="${esc(r.Primary_Reason)}">${esc(r.Primary_Reason||'—')}</span></td>
     </tr>`;
   }).join('');
   document.getElementById('alerts-body').innerHTML = thead + rows_html + '</tbody></table>';

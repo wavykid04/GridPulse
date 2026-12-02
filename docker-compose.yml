@@ -1,0 +1,60 @@
+# Full stack: API, RQ worker, Redis, Postgres.
+#   docker compose up --build
+#   docker compose run --rm api gridpulse train --data /input/household_power_consumption.txt
+# Put input files in ./input (mounted read-only at /input).
+
+x-app: &app
+  build: .
+  image: gridpulse:latest
+  environment:
+    GRIDPULSE_DATABASE_URL: postgresql+psycopg://gridpulse:${POSTGRES_PASSWORD:-gridpulse}@postgres:5432/gridpulse
+    GRIDPULSE_REDIS_URL: redis://redis:6379/0
+    GRIDPULSE_API_KEYS: ${GRIDPULSE_API_KEYS:-["change-me"]}
+    GRIDPULSE_CORS_ORIGINS: ${GRIDPULSE_CORS_ORIGINS:-["http://localhost:8000"]}
+    GRIDPULSE_LOG_JSON: "true"
+  volumes:
+    - gridpulse-data:/data
+    - ./input:/input:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *app
+    ports:
+      - "8000:8000"
+
+  worker:
+    <<: *app
+    command: ["gridpulse", "worker"]
+    healthcheck:
+      disable: true
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gridpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gridpulse}
+      POSTGRES_DB: gridpulse
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridpulse -d gridpulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  gridpulse-data:
+  postgres-data:

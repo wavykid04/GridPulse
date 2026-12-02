@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(500, gt=0)
     host: str = "0.0.0.0"
     port: int = 8000
+    dashboard_dir: Path | None = Path("dashboard")
 
     # Logging
     log_level: str = "INFO"
