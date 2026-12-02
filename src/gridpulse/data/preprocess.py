@@ -1,4 +1,16 @@
-"""Cleaning, negative-reading flagging and hourly resampling."""
+"""Turn raw interval readings into a half-hourly per-meter frame.
+
+Input readings are long-format rows with ``Meter_ID``, ``Timestamp``, ``kWh``
+(energy in that interval) and optionally ``Voltage`` / ``Current``.
+
+Supply outages are common on Indian low-voltage feeders. A reading with
+``Voltage == 0`` means there was no supply, *not* that the household used no
+energy and not that it was stealing, so such readings are treated as missing.
+A half-hour slot is kept only if at least ``min_coverage`` of its expected
+readings are present with supply; its energy is the mean of the valid
+readings times the expected count (i.e. rescaled to the full slot). Slots
+below the coverage threshold are NaN.
+"""
 
 from __future__ import annotations
 
@@ -9,105 +21,95 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-NEGATIVE_FLAG_COL = "Raw_negative_flag"
+SLOT_MINUTES = 30
+SLOTS_PER_DAY = 24 * 60 // SLOT_MINUTES
+MIN_COVERAGE = 0.8
 
-NUMERIC_COLUMNS = [
-    "Global_active_power",
-    "Global_reactive_power",
+HALFHOURLY_COLUMNS = [
+    "Meter_ID",
+    "Timestamp",
+    "kWh",
     "Voltage",
-    "Global_intensity",
-    "Sub_metering_1",
-    "Sub_metering_2",
-    "Sub_metering_3",
+    "Current",
+    "n_valid",
+    "n_outage",
+    "n_negative",
 ]
 
-# Physical bounds applied after the negative flag has been captured.
-CLIP_BOUNDS: dict[str, tuple[float, float]] = {
-    "Voltage": (0.0, 300.0),
-    "Global_intensity": (0.0, 100.0),
-    "Global_active_power": (0.0, 20.0),
-    "Global_reactive_power": (0.0, 20.0),
-    "Sub_metering_1": (0.0, 9000.0),
-    "Sub_metering_2": (0.0, 9000.0),
-    "Sub_metering_3": (0.0, 9000.0),
-}
 
-REQUIRED_COLUMNS = ["Global_active_power", "Voltage", "Global_intensity"]
+def infer_interval_minutes(ts: pd.Series) -> float:
+    """Median spacing between consecutive readings of one meter, in minutes."""
+    diffs = pd.Series(pd.to_datetime(ts).sort_values().unique()).diff().dropna()
+    if diffs.empty:
+        return float(SLOT_MINUTES)
+    minutes = float(diffs.median() / pd.Timedelta(minutes=1))
+    return min(max(minutes, 1.0), float(SLOT_MINUTES))
 
 
-def clean_readings(df: pd.DataFrame) -> pd.DataFrame:
-    """Clean a frame indexed by ``Datetime``.
+def resample_halfhourly(
+    readings: pd.DataFrame,
+    interval_minutes: float | None = None,
+    min_coverage: float = MIN_COVERAGE,
+) -> pd.DataFrame:
+    """Aggregate raw readings to 30-minute slots per meter (see module docstring).
 
-    Casts numerics to float32, interpolates short gaps, records the raw
-    negative-power flag *before* clipping (rule R4 depends on it) and then
-    clips every column to physical bounds.
+    Returns a frame with ``HALFHOURLY_COLUMNS`` sorted by (Meter_ID, Timestamp).
     """
-    missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+    missing = [c for c in ("Meter_ID", "Timestamp", "kWh") if c not in readings.columns]
     if missing:
         raise ValueError(f"missing required columns: {missing}")
+    df = readings.copy()
+    df["Meter_ID"] = df["Meter_ID"].astype(str)
+    df["Timestamp"] = pd.to_datetime(df["Timestamp"], errors="coerce")
+    df["kWh"] = pd.to_numeric(df["kWh"], errors="coerce")
+    df = df.dropna(subset=["Timestamp"])
+    for col in ("Voltage", "Current"):
+        df[col] = pd.to_numeric(df[col], errors="coerce") if col in df.columns else np.nan
+    df = df.drop_duplicates(subset=["Meter_ID", "Timestamp"], keep="last")
+    if df.empty:
+        raise ValueError("no readings with a valid timestamp")
 
-    df = df.sort_index()
-    for col in NUMERIC_COLUMNS:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce").astype("float32")
-    if "Global_reactive_power" not in df.columns:
-        df["Global_reactive_power"] = np.float32(0.0)
+    if interval_minutes is None:
+        first = df["Meter_ID"].iloc[0]
+        interval_minutes = infer_interval_minutes(df.loc[df["Meter_ID"] == first, "Timestamp"])
+    expected = max(1, round(SLOT_MINUTES / interval_minutes))
 
-    num_cols = [c for c in NUMERIC_COLUMNS if c in df.columns]
-    if "Meter_ID" in df.columns:
-        df[num_cols] = df.groupby("Meter_ID", sort=False)[num_cols].transform(
-            lambda s: s.interpolate(method="linear", limit=5, limit_direction="both")
-        )
-    else:
-        df[num_cols] = df[num_cols].interpolate(method="linear", limit=5, limit_direction="both")
+    outage = df["Voltage"].notna() & (df["Voltage"] <= 0)
+    negative = df["kWh"] < 0
+    valid = ~outage & df["kWh"].notna() & ~negative
 
-    df[NEGATIVE_FLAG_COL] = (df["Global_active_power"] < 0).astype("float32")
+    df["slot"] = df["Timestamp"].dt.floor(f"{SLOT_MINUTES}min")
+    df["kwh_valid"] = df["kWh"].where(valid)
+    df["v_valid"] = df["Voltage"].where(valid)
+    df["i_valid"] = df["Current"].where(valid)
+    df["is_valid"] = valid.astype("int16")
+    df["is_outage"] = outage.astype("int16")
+    df["is_negative"] = negative.astype("int16")
 
-    for col, (lo, hi) in CLIP_BOUNDS.items():
-        if col in df.columns:
-            df[col] = df[col].clip(lo, hi)
-    return df
-
-
-def assign_synthetic_meters(df: pd.DataFrame, n_meters: int = 20, seed: int = 42) -> pd.DataFrame:
-    """Simulate multiple meters from the single-household UCI dataset.
-
-    Every per-minute row gets a random ``Meter_ID`` and three meters receive a
-    synthetic consumption reduction. This is a *demo* data source only: the
-    resulting series are not real per-meter histories. The assignment is
-    deterministic for a given ``seed`` so the same file always yields the same
-    meters.
-    """
-    rng = np.random.default_rng(seed)
-    df = df.copy()
-    df["Meter_ID"] = rng.integers(1, n_meters + 1, size=len(df)).astype("int16")
-    theft_meters = rng.choice(np.arange(1, n_meters + 1), size=min(3, n_meters), replace=False)
-    mask = df["Meter_ID"].isin(theft_meters).to_numpy()
-    scale = rng.uniform(0.2, 0.5, size=int(mask.sum())).astype("float32")
-    power = df["Global_active_power"].to_numpy(copy=True)
-    power[mask] *= scale
-    df["Global_active_power"] = power
+    g = df.groupby(["Meter_ID", "slot"], sort=True)
+    out = g.agg(
+        kwh_mean=("kwh_valid", "mean"),
+        Voltage=("v_valid", "mean"),
+        Current=("i_valid", "mean"),
+        n_valid=("is_valid", "sum"),
+        n_outage=("is_outage", "sum"),
+        n_negative=("is_negative", "sum"),
+    ).reset_index()
+    ok = out["n_valid"] >= np.ceil(min_coverage * expected)
+    out["kWh"] = (out["kwh_mean"] * expected).where(ok)
+    out.loc[~ok, ["Voltage", "Current"]] = np.nan
+    out = out.rename(columns={"slot": "Timestamp"})
+    for col in ("kWh", "Voltage", "Current"):
+        out[col] = out[col].astype("float32")
+    for col in ("n_valid", "n_outage", "n_negative"):
+        out[col] = out[col].astype("int16")
     logger.info(
-        "synthetic theft injected", extra={"theft_meters": sorted(int(m) for m in theft_meters)}
+        "resampled to half-hourly",
+        extra={
+            "rows": len(out),
+            "meters": int(out["Meter_ID"].nunique()),
+            "interval_min": interval_minutes,
+            "masked_slots": int((~ok).sum()),
+        },
     )
-    return df
-
-
-def resample_hourly(df: pd.DataFrame) -> pd.DataFrame:
-    """Aggregate readings to hourly means per ``Meter_ID``.
-
-    Output is sorted by (Meter_ID, Datetime) and indexed by ``Datetime``.
-    """
-    value_cols = [c for c in df.columns if c != "Meter_ID"]
-    hourly = (
-        df.groupby("Meter_ID")[value_cols]
-        .resample("1h")
-        .mean(numeric_only=True)
-        .reset_index()
-        .sort_values(["Meter_ID", "Datetime"], kind="stable")
-        .set_index("Datetime")
-    )
-    float_cols = [c for c in hourly.columns if c != "Meter_ID"]
-    hourly[float_cols] = hourly[float_cols].astype("float32")
-    logger.info("resampled to hourly", extra={"rows": len(hourly)})
-    return hourly
+    return out[HALFHOURLY_COLUMNS].reset_index(drop=True)

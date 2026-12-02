@@ -27,10 +27,9 @@ htmlcov/
 temp_*.txt
 results_*.csv
 
-# Datasets and pipeline outputs
-/household_power_consumption.txt
-/theft_detection_output.csv
-/high_risk_alerts.csv
+# Datasets and pipeline outputs (CEEW raw CSVs and the Parquet cache live in /data/)
 *.parquet
+/gridpulse_scores.csv
+/high_risk_alerts.csv
 
 .DS_Store

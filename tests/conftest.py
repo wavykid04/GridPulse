@@ -1,59 +1,104 @@
+"""Small synthetic smart-meter fixtures. No real CEEW data and no network in tests."""
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from gridpulse.data.days import MeterDays
+from gridpulse.data.preprocess import resample_halfhourly
 
-@pytest.fixture
-def hourly_df():
-    """Hourly per-meter frame shaped like data_prep.prepare_data output."""
-    rng = np.random.default_rng(0)
-    idx = pd.date_range("2024-01-01", periods=24 * 14, freq="1h")
+
+def make_readings(
+    n_meters=8,
+    n_days=70,
+    freq_min=30,
+    start="2024-01-01",
+    seed=0,
+    theft_meter=None,
+    theft_from_day=None,
+    theft_alpha=0.2,
+    outage_days=(),
+):
+    """Long-format readings: meter_id, timestamp, kWh, voltage, current.
+
+    Every meter has a diurnal profile with an evening peak; ``theft_meter``
+    has its energy (and current) scaled by ``theft_alpha`` from
+    ``theft_from_day`` on; ``outage_days`` get voltage 0 for 20 hours.
+    """
+    rng = np.random.default_rng(seed)
+    ts = pd.date_range(start, periods=n_days * 24 * 60 // freq_min, freq=f"{freq_min}min")
+    hours = ts.hour.to_numpy() + ts.minute.to_numpy() / 60
     frames = []
-    for meter in (1, 2, 3):
-        hours = idx.hour.values
-        base = 1.0 + 0.8 * np.sin(hours / 24 * 2 * np.pi) + rng.normal(0, 0.2, len(idx))
-        power = np.clip(base, 0, None).astype("float32")
-        if meter == 2:
-            power[200:230] = 0.3  # flat / sudden drop segment
-        voltage = (240 + rng.normal(0, 2, len(idx))).astype("float32")
-        intensity = (power * 1000 / voltage).astype("float32")
+    for m in range(n_meters):
+        level = 0.5 + 0.15 * m
+        shape = 0.4 + np.exp(-((hours - 20) ** 2) / 6) + 0.5 * np.exp(-((hours - 8) ** 2) / 4)
+        kwh = level * shape * freq_min / 30 * (1 + rng.normal(0, 0.12, len(ts)))
+        kwh = np.clip(kwh, 0.001, None)
+        volt = 230 + rng.normal(0, 4, len(ts))
+        meter = f"MT{m:02d}"
+        day = (ts - ts[0]).days.to_numpy()
+        if theft_meter == meter and theft_from_day is not None:
+            kwh = np.where(day >= theft_from_day, kwh * theft_alpha, kwh)
+        for d in outage_days:
+            sel = (day == d) & (ts.hour.to_numpy() < 20)
+            volt = np.where(sel, 0.0, volt)
+            kwh = np.where(sel, 0.0, kwh)
+        current = kwh * 1000 / (freq_min / 60) / np.where(volt > 0, volt, np.inf) * 1.05
         frames.append(
             pd.DataFrame(
                 {
-                    "Meter_ID": np.int16(meter),
-                    "Global_active_power": power,
-                    "Global_reactive_power": np.float32(0.1),
-                    "Voltage": voltage,
-                    "Global_intensity": intensity,
-                    "Raw_negative_flag": np.float32(0.0),
-                },
-                index=idx,
+                    "meter_id": meter,
+                    "timestamp": ts,
+                    "kWh": kwh.round(5),
+                    "voltage": volt.round(2),
+                    "current": current.round(4),
+                }
             )
         )
-    df = pd.concat(frames)
-    df.index.name = "Datetime"
-    return df
+    return pd.concat(frames, ignore_index=True)
 
 
-def write_uci_file(path, n_minutes=3 * 24 * 60, negative_rows=(), seed=1):
-    """Write a small file in the UCI household_power_consumption format."""
-    rng = np.random.default_rng(seed)
-    ts = pd.date_range("2024-01-01", periods=n_minutes, freq="1min")
-    power = np.abs(1.0 + 0.5 * np.sin(np.arange(n_minutes) / 300) + rng.normal(0, 0.1, n_minutes))
-    power[list(negative_rows)] = -1.5
-    voltage = 240 + rng.normal(0, 2, n_minutes)
+def to_days(readings):
+    hh = resample_halfhourly(
+        readings.rename(
+            columns={
+                "meter_id": "Meter_ID",
+                "timestamp": "Timestamp",
+                "voltage": "Voltage",
+                "current": "Current",
+            }
+        )
+    )
+    return MeterDays.from_halfhourly(hh)
+
+
+@pytest.fixture(scope="session")
+def readings():
+    return make_readings(theft_meter="MT03", theft_from_day=55)
+
+
+@pytest.fixture(scope="session")
+def days(readings):
+    return to_days(readings)
+
+
+@pytest.fixture(scope="session")
+def train_days(days):
+    return days.between(None, pd.Timestamp("2024-02-15"))
+
+
+def write_ceew_file(path, n_meters=2, n_days=3, seed=1):
+    """A tiny file in the raw CEEW 3-minute format."""
+    r = make_readings(n_meters=n_meters, n_days=n_days, freq_min=3, seed=seed)
     df = pd.DataFrame(
         {
-            "Date": ts.strftime("%d/%m/%Y"),
-            "Time": ts.strftime("%H:%M:%S"),
-            "Global_active_power": power.round(3),
-            "Global_reactive_power": 0.1,
-            "Voltage": voltage.round(2),
-            "Global_intensity": (np.abs(power) * 1000 / voltage).round(2),
-            "Sub_metering_1": 0.0,
-            "Sub_metering_2": 1.0,
-            "Sub_metering_3": 17.0,
+            "x_Timestamp": r["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "t_kWh": r["kWh"],
+            "z_Avg Voltage (Volt)": r["voltage"],
+            "z_Avg Current (Amp)": r["current"],
+            "y_Freq (Hz)": 50.0,
+            "meter": r["meter_id"],
         }
     )
-    df.to_csv(path, sep=";", index=False)
+    df.to_csv(path, index=False)
     return path
