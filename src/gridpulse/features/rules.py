@@ -1,7 +1,8 @@
-"""Seven interpretable theft rules (R1-R7), evaluated per meter-day.
+"""Eight interpretable theft rules (R1-R8), evaluated per meter-day.
 
-These are the original hourly heuristics re-expressed on half-hourly data
-aggregated to days. Each returns a raw statistic per meter-day; unbounded
+R1-R7 are the original hourly heuristics re-expressed on half-hourly data
+aggregated to days; R8 compares the day's shape with the meter's own
+usual shape. Each returns a raw statistic per meter-day; unbounded
 ones (``calibrate=True``) are mapped to [0, 1] with bounds fitted on the
 training window. Trailing baselines use only *previous* days of the same
 meter. Days that are not valid (too many outage/missing slots) get NaN.
@@ -123,6 +124,32 @@ def rule_pattern_change(days: MeterDays, ctx: RuleContext) -> pd.Series:
     return ((daily - mu) / sd).abs()
 
 
+def rule_profile_mismatch(days: MeterDays, ctx: RuleContext) -> pd.Series:
+    """R8: (1 - corr(today's shape, own trailing 30-day mean shape)) / 2, in [0, 1].
+
+    Catches re-ordered profiles such as a day/night swap (Jokar f6), which
+    leave the daily total untouched. The baseline is the meter's *own* usual
+    half-hourly shape over the previous 30 days, so it needs no fitting.
+    """
+    shape = pd.DataFrame(normalised_shape(days), index=days.index)
+    shape = shape.where(days.valid_days(), np.nan)
+    base = shape.groupby(level="Meter_ID", sort=False).transform(
+        lambda x: x.shift(1).rolling(30, min_periods=7).mean()
+    )
+    a = shape.to_numpy(dtype="float64")
+    b = base.to_numpy(dtype="float64")
+    mask = np.isfinite(a) & np.isfinite(b)
+    n = mask.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        a0 = np.where(mask, a, 0.0)
+        b0 = np.where(mask, b, 0.0)
+        da = np.where(mask, a - (a0.sum(axis=1) / n)[:, None], 0.0)
+        db = np.where(mask, b - (b0.sum(axis=1) / n)[:, None], 0.0)
+        corr = (da * db).sum(axis=1) / np.sqrt((da**2).sum(axis=1) * (db**2).sum(axis=1))
+    out = np.where(n >= 24, np.clip((1 - np.nan_to_num(corr, nan=1.0)) / 2, 0, 1), np.nan)
+    return pd.Series(out, index=days.index)
+
+
 @dataclass(frozen=True)
 class Rule:
     name: str
@@ -144,11 +171,11 @@ RULES: dict[str, Rule] = {
             "Irregular night-time (01-06h) usage share",
             True,
         ),
-        Rule("R3_flat_readings", rule_flat_readings, 0.15, "Flat/stuck half-hour readings", False),
+        Rule("R3_flat_readings", rule_flat_readings, 0.10, "Flat/stuck half-hour readings", False),
         Rule(
             "R4_negative_reset",
             rule_negative_reset,
-            0.20,
+            0.15,
             "Non-physical/negative readings (meter tampering)",
             False,
         ),
@@ -173,6 +200,13 @@ RULES: dict[str, Rule] = {
             "Daily energy z-score vs own last 30 days",
             True,
             0.99,
+        ),
+        Rule(
+            "R8_profile_mismatch",
+            rule_profile_mismatch,
+            0.10,
+            "Daily profile unlike own usual shape (e.g. day/night swap)",
+            True,
         ),
     ]
 }

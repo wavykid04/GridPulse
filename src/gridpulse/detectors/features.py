@@ -1,7 +1,7 @@
 """Daily-profile features scored with PyOD outlier detectors (ECOD, COPOD, IForest).
 
 Features per meter-day use only that meter's energy (kWh) series and its own
-history; the R1-R7 rule statistics are appended. Level features are relative
+history; the R1-R8 rule statistics are appended. Level features are relative
 to the meter's own training baseline so that small and large households are
 comparable.
 

@@ -1,4 +1,4 @@
-"""The seven R1-R7 rules as an interpretable detector (weighted, calibrated sum)."""
+"""The eight R1-R8 rules as an interpretable detector (weighted, calibrated sum)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from gridpulse.features.rules import (
 
 @register("rules")
 class RulesDetector(Detector):
-    description = "Weighted sum of the seven calibrated heuristic rules R1-R7"
+    description = "Weighted sum of the eight calibrated heuristic rules R1-R8"
     independent = True
     context_days = 31
 
