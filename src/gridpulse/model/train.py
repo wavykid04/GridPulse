@@ -12,7 +12,7 @@ from gridpulse.detectors.rules import RulesDetector
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DETECTOR = "ensemble"
+DEFAULT_DETECTOR = "rules"  # best by reports/results.md
 
 
 @dataclass

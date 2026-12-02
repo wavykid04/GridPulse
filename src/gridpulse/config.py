@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     # Scoring
     alert_threshold: float = Field(0.95, ge=0, le=1)
-    detector: str = "ensemble"
+    detector: str = "rules"  # best meter-day PR-AUC in reports/results.md
 
     # Data
     data_dir: Path = Path("data")
