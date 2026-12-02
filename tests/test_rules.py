@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import write_uci_file
 
+from conftest import write_uci_file
 from gridpulse.data.preprocess import NEGATIVE_FLAG_COL, clean_readings
 from gridpulse.data.sources import load_hourly, load_uci
 from gridpulse.features.build import build_features

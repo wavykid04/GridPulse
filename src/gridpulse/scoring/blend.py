@@ -17,5 +17,5 @@ def final_score(
     """``if_weight * IF + rule_weight * Rule`` clipped to [0, 1]."""
     if abs(if_weight + rule_weight - 1.0) > 1e-6:
         raise ValueError("if_weight + rule_weight must equal 1")
-    blended = (if_weight * iso_scores.astype("float64") + rule_weight * rule_scores.astype("float64"))
+    blended = if_weight * iso_scores.astype("float64") + rule_weight * rule_scores.astype("float64")
     return blended.clip(0, 1).astype("float32").rename("Final_Risk_Score")

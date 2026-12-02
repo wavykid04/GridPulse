@@ -1,8 +1,6 @@
-
 import numpy as np
 import pandas as pd
 import pytest
-
 
 
 @pytest.fixture
@@ -19,14 +17,19 @@ def hourly_df():
             power[200:230] = 0.3  # flat / sudden drop segment
         voltage = (240 + rng.normal(0, 2, len(idx))).astype("float32")
         intensity = (power * 1000 / voltage).astype("float32")
-        frames.append(pd.DataFrame({
-            "Meter_ID": np.int16(meter),
-            "Global_active_power": power,
-            "Global_reactive_power": np.float32(0.1),
-            "Voltage": voltage,
-            "Global_intensity": intensity,
-            "Raw_negative_flag": np.float32(0.0),
-        }, index=idx))
+        frames.append(
+            pd.DataFrame(
+                {
+                    "Meter_ID": np.int16(meter),
+                    "Global_active_power": power,
+                    "Global_reactive_power": np.float32(0.1),
+                    "Voltage": voltage,
+                    "Global_intensity": intensity,
+                    "Raw_negative_flag": np.float32(0.0),
+                },
+                index=idx,
+            )
+        )
     df = pd.concat(frames)
     df.index.name = "Datetime"
     return df
@@ -39,16 +42,18 @@ def write_uci_file(path, n_minutes=3 * 24 * 60, negative_rows=(), seed=1):
     power = np.abs(1.0 + 0.5 * np.sin(np.arange(n_minutes) / 300) + rng.normal(0, 0.1, n_minutes))
     power[list(negative_rows)] = -1.5
     voltage = 240 + rng.normal(0, 2, n_minutes)
-    df = pd.DataFrame({
-        "Date": ts.strftime("%d/%m/%Y"),
-        "Time": ts.strftime("%H:%M:%S"),
-        "Global_active_power": power.round(3),
-        "Global_reactive_power": 0.1,
-        "Voltage": voltage.round(2),
-        "Global_intensity": (np.abs(power) * 1000 / voltage).round(2),
-        "Sub_metering_1": 0.0,
-        "Sub_metering_2": 1.0,
-        "Sub_metering_3": 17.0,
-    })
+    df = pd.DataFrame(
+        {
+            "Date": ts.strftime("%d/%m/%Y"),
+            "Time": ts.strftime("%H:%M:%S"),
+            "Global_active_power": power.round(3),
+            "Global_reactive_power": 0.1,
+            "Voltage": voltage.round(2),
+            "Global_intensity": (np.abs(power) * 1000 / voltage).round(2),
+            "Sub_metering_1": 0.0,
+            "Sub_metering_2": 1.0,
+            "Sub_metering_3": 17.0,
+        }
+    )
     df.to_csv(path, sep=";", index=False)
     return path

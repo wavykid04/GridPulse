@@ -1,9 +1,8 @@
 import pandas as pd
 from fastapi.testclient import TestClient
 
-import api
 from conftest import write_uci_file
-
+from gridpulse.api import main as api
 
 client = TestClient(api.app)
 

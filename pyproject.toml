@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools==75.6.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridpulse"
+version = "0.2.0"
+description = "Smart-meter electricity theft detection: calibrated rules + Isolation Forest, batch scoring service."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy==2.4.4",
+    "pandas==2.2.3",
+    "pyarrow==24.0.0",
+    "scikit-learn==1.8.0",
+    "joblib==1.5.3",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.6.1",
+    "fastapi==0.115.6",
+    "uvicorn==0.32.1",
+    "python-multipart==0.0.20",
+    "SQLAlchemy==2.1.9",
+    "redis==8.1.0",
+    "rq==3.0.1",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]==3.2.3"]
+s3 = ["boto3==1.43.57"]
+gpu = []  # install RAPIDS cuML matching your CUDA version separately: https://docs.rapids.ai/install
+dev = [
+    "pytest==8.3.4",
+    "pytest-cov==7.1.0",
+    "httpx==0.28.1",
+    "fakeredis==2.41.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+]
+
+[project.scripts]
+gridpulse = "gridpulse.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error::FutureWarning:gridpulse.*"]
+
+[tool.coverage.run]
+source = ["gridpulse"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "RUF"]
+ignore = ["N803", "N806", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["N802"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+packages = ["gridpulse"]
+strict = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+plugins = ["pydantic.mypy"]
+disallow_untyped_calls = false
+disallow_any_generics = false

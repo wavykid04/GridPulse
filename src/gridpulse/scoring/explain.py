@@ -50,8 +50,15 @@ def primary_reason(
     desc = np.asarray([descriptions.get(x, x) for x in names], dtype=object)[top_idx]
     if_vals = _fmt(result.loc[flagged, "Isolation_Forest_Score"].to_numpy()).astype(object)
     text = (
-        desc + " [" + names[top_idx] + "=" + _fmt(top_val).astype(object) + sec_str
-        + "] (IF=" + if_vals + ")"
+        desc
+        + " ["
+        + names[top_idx]
+        + "="
+        + _fmt(top_val).astype(object)
+        + sec_str
+        + "] (IF="
+        + if_vals
+        + ")"
     )
     out[flagged] = np.where(top_val <= 0, IF_ONLY, text)
     return pd.Series(out, index=result.index, name="Primary_Reason")

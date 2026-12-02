@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import write_uci_file
 
+from conftest import write_uci_file
 from gridpulse.data.sources import load_hourly
 from gridpulse.features.rules import RULE_NAMES
 from gridpulse.model.registry import ModelNotFoundError, ModelRegistry

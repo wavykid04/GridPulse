@@ -11,3 +11,4 @@ results_*.csv
 household_power_consumption.txt
 theft_detection_output.csv
 .pytest_cache/
+*.egg-info/

@@ -28,7 +28,9 @@ def _by_meter(df: pd.DataFrame, col: str = POWER) -> pd.core.groupby.SeriesGroup
     return df.groupby("Meter_ID", sort=False)[col]
 
 
-def rule_sudden_drop(df: pd.DataFrame, profile: Sequence[float], window_hours: int = 24) -> pd.Series:
+def rule_sudden_drop(
+    df: pd.DataFrame, profile: Sequence[float], window_hours: int = 24
+) -> pd.Series:
     """R1: drop of the current reading below the trailing 24 h mean (kW)."""
     gap = _by_meter(df).transform(
         lambda x: x.shift(1).rolling(window_hours, min_periods=1).mean() - x
@@ -120,20 +122,50 @@ class Rule:
 RULES: dict[str, Rule] = {
     r.name: r
     for r in [
-        Rule("R1_sudden_drop", rule_sudden_drop, 0.20,
-             "Sudden consumption drop (possible bypass)", True),
-        Rule("R2_irregular_tou", rule_irregular_tou, 0.10,
-             "Unusual activity during low-usage hours (1-5 AM)", True),
-        Rule("R3_flat_readings", rule_flat_readings, 0.15,
-             "Flat/stuck meter readings", False),
-        Rule("R4_negative_reset", rule_negative_reset, 0.20,
-             "Non-physical/negative readings (meter tampering)", False),
-        Rule("R5_vi_mismatch", rule_vi_mismatch, 0.15,
-             "Voltage x Current vs Active Power mismatch", False),
-        Rule("R6_peer_comparison", rule_peer_comparison, 0.10,
-             "Abnormal deviation from peer-group usage", True),
-        Rule("R7_pattern_change", rule_sudden_pattern_change, 0.10,
-             "Sudden consumption pattern change (Z-score anomaly)", True, 0.99),
+        Rule(
+            "R1_sudden_drop",
+            rule_sudden_drop,
+            0.20,
+            "Sudden consumption drop (possible bypass)",
+            True,
+        ),
+        Rule(
+            "R2_irregular_tou",
+            rule_irregular_tou,
+            0.10,
+            "Unusual activity during low-usage hours (1-5 AM)",
+            True,
+        ),
+        Rule("R3_flat_readings", rule_flat_readings, 0.15, "Flat/stuck meter readings", False),
+        Rule(
+            "R4_negative_reset",
+            rule_negative_reset,
+            0.20,
+            "Non-physical/negative readings (meter tampering)",
+            False,
+        ),
+        Rule(
+            "R5_vi_mismatch",
+            rule_vi_mismatch,
+            0.15,
+            "Voltage x Current vs Active Power mismatch",
+            False,
+        ),
+        Rule(
+            "R6_peer_comparison",
+            rule_peer_comparison,
+            0.10,
+            "Abnormal deviation from peer-group usage",
+            True,
+        ),
+        Rule(
+            "R7_pattern_change",
+            rule_sudden_pattern_change,
+            0.10,
+            "Sudden consumption pattern change (Z-score anomaly)",
+            True,
+            0.99,
+        ),
     ]
 }
 

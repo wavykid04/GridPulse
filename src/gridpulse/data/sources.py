@@ -90,7 +90,9 @@ def load_hourly(
 ) -> pd.DataFrame:
     """Load ``path`` and return the hourly per-meter frame used by the model."""
     if source == "uci":
-        df = assign_synthetic_meters(load_uci(path, chunksize=chunksize), n_meters=n_meters, seed=seed)
+        df = assign_synthetic_meters(
+            load_uci(path, chunksize=chunksize), n_meters=n_meters, seed=seed
+        )
     elif source == "meters":
         df = load_meter_file(path)
     else:  # pragma: no cover - guarded by Literal

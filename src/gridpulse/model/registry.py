@@ -85,7 +85,9 @@ class ModelRegistry:
                 {"scaler": bundle.scaler, "pca": bundle.pca, "iforest": bundle.iforest},
                 tmp / "model.joblib",
             )
-            (tmp / "calibration.json").write_text(json.dumps(bundle.calibration.to_dict(), indent=2))
+            (tmp / "calibration.json").write_text(
+                json.dumps(bundle.calibration.to_dict(), indent=2)
+            )
             (tmp / "metadata.json").write_text(json.dumps(metadata, indent=2))
             os.replace(tmp, target)
         except BaseException:
