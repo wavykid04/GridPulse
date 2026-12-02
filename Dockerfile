@@ -16,6 +16,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GRIDPULSE_MODEL_DIR=/data/models \
     GRIDPULSE_BLOB_ROOT=/data/blobs \
     GRIDPULSE_DASHBOARD_DIR=/app/dashboard
+# libgomp1: OpenMP runtime needed by the LightGBM wheel
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 gridpulse \
     && useradd --system --uid 10001 --gid gridpulse --home-dir /app --shell /usr/sbin/nologin gridpulse \
     && mkdir -p /data/models /data/blobs \
