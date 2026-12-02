@@ -24,7 +24,7 @@ dependencies = [
     "rq==3.0.1",
     "pyod==3.6.9",
     "lightgbm==4.6.0",
-    "holidays==0.110",
+    "holidays==0.109",
 ]
 
 [project.optional-dependencies]
