@@ -1,4 +1,4 @@
-"""Vectorised plain-English explanation of each scored row."""
+"""Vectorised plain-English explanation of each scored meter-day."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 BELOW_THRESHOLD = "Below threshold"
-IF_ONLY = "Isolation Forest anomaly (no dominant rule)"
+NO_RULE = "Detector anomaly (no dominant rule)"
 SECONDARY_MIN = 0.5
 
 
@@ -21,11 +21,13 @@ def primary_reason(
     threshold: float,
     rule_names: Sequence[str],
     descriptions: Mapping[str, str],
+    detector: str = "detector",
 ) -> pd.Series:
     """Explain every row without a row-wise ``apply``.
 
     Rows below ``threshold`` get ``"Below threshold"``. Flagged rows name the
-    dominant rule, list other rules scoring above 0.5 and show the IF score.
+    dominant rule, list other rules scoring above 0.5 and show the detector
+    with its calibrated score.
     """
     n = len(result)
     out = np.full(n, BELOW_THRESHOLD, dtype=object)
@@ -48,17 +50,8 @@ def primary_reason(
     sec_str = np.where(secondary == "", "", "; also: " + secondary)
 
     desc = np.asarray([descriptions.get(x, x) for x in names], dtype=object)[top_idx]
-    if_vals = _fmt(result.loc[flagged, "Isolation_Forest_Score"].to_numpy()).astype(object)
-    text = (
-        desc
-        + " ["
-        + names[top_idx]
-        + "="
-        + _fmt(top_val).astype(object)
-        + sec_str
-        + "] (IF="
-        + if_vals
-        + ")"
-    )
-    out[flagged] = np.where(top_val <= 0, IF_ONLY, text)
+    final = _fmt(result.loc[flagged, "Final_Risk_Score"].to_numpy()).astype(object)
+    det = f" ({detector}=" + final + ")"
+    text = desc + " [" + names[top_idx] + "=" + _fmt(top_val).astype(object) + sec_str + "]" + det
+    out[flagged] = np.where(top_val <= 0, NO_RULE + det, text)
     return pd.Series(out, index=result.index, name="Primary_Reason")

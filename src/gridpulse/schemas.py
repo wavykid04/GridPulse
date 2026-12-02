@@ -68,11 +68,12 @@ class Summary(BaseModel):
 
 
 class AlertRow(BaseModel):
-    """One flagged hourly record; field names match the scored output columns."""
+    """One flagged meter-day; field names match the scored output columns."""
 
     Timestamp: datetime
     Meter_ID: str
-    Isolation_Forest_Score: float
+    Detector: str
+    Detector_Score: float
     Rule_Score: float
     Final_Risk_Score: float
     Primary_Reason: str

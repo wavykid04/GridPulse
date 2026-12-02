@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gridpulse"
-version = "0.2.0"
-description = "Smart-meter electricity theft detection: calibrated rules + Isolation Forest, batch scoring service."
+version = "0.3.0"
+description = "Unsupervised smart-meter theft/anomaly detection on Indian (CEEW) data, with evaluation and a batch scoring service."
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
@@ -22,12 +22,18 @@ dependencies = [
     "SQLAlchemy==2.1.9",
     "redis==8.1.0",
     "rq==3.0.1",
+    "pyod==3.6.9",
+    "lightgbm==4.6.0",
+    "holidays==0.110",
 ]
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]==3.2.3"]
 s3 = ["boto3==1.43.57"]
-gpu = []  # install RAPIDS cuML matching your CUDA version separately: https://docs.rapids.ai/install
+mp = ["stumpy==1.14.1"]
+deep = ["torch==2.14.1"]  # CPU wheels: --index-url https://download.pytorch.org/whl/cpu
+chronos = ["chronos-forecasting==2.3.2", "torch==2.14.1"]
+eval = ["matplotlib==3.11.2"]
 dev = [
     "pytest==8.3.4",
     "pytest-cov==7.1.0",

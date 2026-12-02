@@ -515,22 +515,18 @@
           <path d="M20.39 18.39A5 5 0 0018 9h-1.26A8 8 0 103 16.3"/>
         </svg>
       </div>
-      <h3>Drop your UCI dataset here</h3>
-      <p>household_power_consumption.txt or .csv — up to 500 MB</p>
+      <h3>Drop smart-meter readings here</h3>
+      <p>CEEW CSV or per-meter CSV/Parquet (meter_id, timestamp, kWh) — up to 500 MB</p>
     </div>
 
     <div class="upload-controls">
-      <div class="form-group">
-        <label>Virtual Meters</label>
-        <input type="number" id="ctrl-meters" value="20" min="2" max="200" />
-      </div>
       <div class="form-group">
         <label>API Key</label>
         <input type="password" id="ctrl-key" value="" autocomplete="off" placeholder="X-API-Key" />
       </div>
       <div class="form-group">
         <label>Alert Threshold</label>
-        <input type="number" id="ctrl-thresh" value="0.7" min="0.1" max="0.99" step="0.05" />
+        <input type="number" id="ctrl-thresh" value="0.95" min="0.5" max="0.999" step="0.01" />
       </div>
       <div class="form-group" style="display:flex;align-items:flex-end;">
         <div style="flex:1;">
@@ -569,7 +565,7 @@
           Total Records
         </div>
         <div class="stat-value" id="val-total">—</div>
-        <div class="stat-sub">Hourly meter readings</div>
+        <div class="stat-sub">Valid meter-days scored</div>
       </div>
       <div class="stat-card accent-red" id="card-flagged">
         <div class="stat-label">
@@ -604,7 +600,7 @@
       <div class="chart-card">
         <div class="card-header">
           <span class="card-title">Risk Score Timeline</span>
-          <span class="card-pill">6-hour intervals</span>
+          <span class="card-pill">Daily</span>
         </div>
         <div style="position:relative;height:180px;">
           <canvas id="timeline-chart" role="img" aria-label="Risk score over time"></canvas>
@@ -645,7 +641,7 @@
           <span class="card-pill">Scatter</span>
         </div>
         <div style="position:relative;height:160px;">
-          <canvas id="scatter-chart" role="img" aria-label="Isolation Forest score vs Rule score scatter"></canvas>
+          <canvas id="scatter-chart" role="img" aria-label="Detector score vs Rule score scatter"></canvas>
         </div>
       </div>
     </div>
@@ -739,7 +735,6 @@ btnRun.addEventListener('click', async () => {
 
   const fd = new FormData();
   fd.append('file', file);
-  fd.append('n_meters', document.getElementById('ctrl-meters').value);
   fd.append('threshold', document.getElementById('ctrl-thresh').value);
 
   try {
@@ -950,7 +945,7 @@ function renderMeters(rows) {
 function renderScatter(rows) {
   if (scatterChart) scatterChart.destroy();
   const pts = rows.map(r => ({
-    x: parseFloat((r.Isolation_Forest_Score || 0).toFixed(3)),
+    x: parseFloat((r.Final_Risk_Score || 0).toFixed(3)),
     y: parseFloat((r.Rule_Score || 0).toFixed(3)),
   }));
   scatterChart = new Chart(document.getElementById('scatter-chart'), {
@@ -970,7 +965,7 @@ function renderScatter(rows) {
         callbacks: { label: ctx => `IF=${ctx.parsed.x.toFixed(2)}, Rule=${ctx.parsed.y.toFixed(2)}` }
       }},
       scales: {
-        x: { title: { display: true, text: 'IF Score', color: '#4e5669', font: { size: 10 } },
+        x: { title: { display: true, text: 'Detector risk (calibrated)', color: '#4e5669', font: { size: 10 } },
              ticks: { color: '#4e5669', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' }, min: 0, max: 1 },
         y: { title: { display: true, text: 'Rule Score', color: '#4e5669', font: { size: 10 } },
              ticks: { color: '#4e5669', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' }, min: 0, max: 1 }
@@ -991,7 +986,7 @@ function renderAlerts(rows, count) {
     <table class="alerts-table">
     <thead><tr>
       <th>Timestamp</th><th>Meter</th><th>Final Score</th>
-      <th>IF Score</th><th>Rule Score</th><th>Primary Reason</th>
+      <th>Detector risk</th><th>Rule Score</th><th>Primary Reason</th>
     </tr></thead><tbody>`;
   const rows_html = rows.map(r => {
     const score = parseFloat(r.Final_Risk_Score || 0);
@@ -1008,7 +1003,7 @@ function renderAlerts(rows, count) {
           <span style="font-family:var(--mono);font-size:11px;color:${col};font-weight:500;">${score.toFixed(3)}</span>
         </div>
       </td>
-      <td style="font-family:var(--mono);font-size:11px;">${(r.Isolation_Forest_Score||0).toFixed(3)}</td>
+      <td style="font-family:var(--mono);font-size:11px;">${(r.Final_Risk_Score||0).toFixed(3)}</td>
       <td style="font-family:var(--mono);font-size:11px;">${(r.Rule_Score||0).toFixed(3)}</td>
       <td><span class="reason-text" title="${esc(r.Primary_Reason)}">${esc(r.Primary_Reason||'—')}</span></td>
     </tr>`;

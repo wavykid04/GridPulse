@@ -24,7 +24,7 @@ def build_summary(result: pd.DataFrame, threshold: float) -> dict[str, Any]:
     flagged = score >= threshold
     n = len(df)
 
-    risk_series = df["Final_Risk_Score"].resample("6h").mean().fillna(0)
+    risk_series = df["Final_Risk_Score"].resample("1D").mean().fillna(0)
     dist = pd.cut(score, bins=SCORE_BINS, include_lowest=True).value_counts().sort_index()
     meters = df.groupby("Meter_ID")["Final_Risk_Score"].max().sort_values(ascending=False).head(10)
 

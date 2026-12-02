@@ -10,10 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from gridpulse.features.rules import RULE_WEIGHTS
 
 
 class Settings(BaseSettings):
@@ -25,22 +23,12 @@ class Settings(BaseSettings):
     )
 
     # Scoring
-    alert_threshold: float = Field(0.7, ge=0, le=1)
-    if_weight: float = Field(0.6, ge=0, le=1)
-    rule_weight: float = Field(0.4, ge=0, le=1)
-    rule_weights: dict[str, float] = Field(default_factory=lambda: dict(RULE_WEIGHTS))
-
-    # Training
-    n_estimators: int = Field(200, gt=0)
-    contamination: float = Field(0.05, gt=0, le=0.5)
-    pca_variance: float = Field(0.95, gt=0, le=1)
-    random_state: int = 42
-    use_gpu: bool = False
+    alert_threshold: float = Field(0.95, ge=0, le=1)
+    detector: str = "ensemble"
 
     # Data
-    n_meters: int = Field(20, ge=1)
-    chunksize: int = Field(200_000, gt=0)
-    synthetic_seed: int = 42
+    data_dir: Path = Path("data")
+    ceew_raw_dir: Path = Path("data/raw/ceew")
 
     # Paths / storage
     model_dir: Path = Path("models")
@@ -68,19 +56,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = True
 
-    @field_validator("rule_weights")
-    @classmethod
-    def _check_rule_weights(cls, v: dict[str, float]) -> dict[str, float]:
-        if set(v) != set(RULE_WEIGHTS):
-            raise ValueError(f"rule_weights must have exactly the keys {sorted(RULE_WEIGHTS)}")
-        if abs(sum(v.values()) - 1.0) > 1e-6:
-            raise ValueError("rule_weights must sum to 1")
-        return v
-
     @model_validator(mode="after")
     def _check_blend(self) -> Settings:
-        if abs(self.if_weight + self.rule_weight - 1.0) > 1e-6:
-            raise ValueError("if_weight + rule_weight must equal 1")
         if self.blob_backend == "s3" and not self.s3_bucket:
             raise ValueError("s3_bucket is required when blob_backend is 's3'")
         return self

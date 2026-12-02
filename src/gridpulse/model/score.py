@@ -1,4 +1,4 @@
-"""Score new data with a trained model. Nothing is refitted here."""
+"""Score meter-days with a trained model. Nothing is refitted here."""
 
 from __future__ import annotations
 
@@ -6,17 +6,17 @@ import logging
 
 import pandas as pd
 
-from gridpulse.features.build import build_features
-from gridpulse.features.rules import RULE_DESCRIPTIONS, RULE_NAMES
+from gridpulse.data.days import MeterDays
+from gridpulse.features.rules import RULE_DESCRIPTIONS, RULE_NAMES, rule_score
 from gridpulse.model.train import ModelBundle
-from gridpulse.scoring.blend import IF_WEIGHT, RULE_WEIGHT, final_score
 from gridpulse.scoring.explain import BELOW_THRESHOLD, primary_reason
 
 logger = logging.getLogger(__name__)
 
 CORE_COLUMNS = [
     "Meter_ID",
-    "Isolation_Forest_Score",
+    "Detector",
+    "Detector_Score",
     "Rule_Score",
     "Final_Risk_Score",
     "Primary_Reason",
@@ -24,32 +24,40 @@ CORE_COLUMNS = [
 OUTPUT_COLUMNS = CORE_COLUMNS + RULE_NAMES
 
 
-def score(
-    df: pd.DataFrame,
-    bundle: ModelBundle,
-    threshold: float = 0.7,
-    if_weight: float = IF_WEIGHT,
-    rule_weight: float = RULE_WEIGHT,
-    rule_weights: dict[str, float] | None = None,
-) -> pd.DataFrame:
-    """Return the scored frame (index ``Timestamp``, columns ``OUTPUT_COLUMNS``)."""
-    features = build_features(df, bundle.calibration, rule_weights)
-    X = features[RULE_NAMES].to_numpy(dtype="float32")
-    iso = pd.Series(
-        bundle.calibration.apply_if(bundle.anomaly(X)), index=features.index, dtype="float32"
-    )
+def score(days: MeterDays, bundle: ModelBundle, threshold: float = 0.95) -> pd.DataFrame:
+    """One row per *valid* meter-day (index ``Timestamp`` = day start).
 
-    result = pd.DataFrame(index=features.index)
-    result.index.name = "Timestamp"
-    result["Meter_ID"] = features["Meter_ID"]
-    result["Isolation_Forest_Score"] = iso
-    result["Rule_Score"] = features["Rule_Score"]
-    result["Final_Risk_Score"] = final_score(iso, features["Rule_Score"], if_weight, rule_weight)
+    ``Final_Risk_Score`` is the detector score calibrated to its empirical CDF
+    on the training calibration slice, in [0, 1]. Days without enough supply
+    (outages / gaps) are not judged and not returned.
+    """
+    raw = bundle.detector.score(days)
+    final = bundle.detector.calibrate(raw)
+    rules = bundle.rules.rule_features(days)
+    valid = days.valid_days().to_numpy() & final.notna().to_numpy()
+
+    result = pd.DataFrame(index=days.index)
+    result["Meter_ID"] = days.index.get_level_values("Meter_ID").astype(str)
+    result["Detector"] = bundle.detector_name
+    result["Detector_Score"] = raw.astype("float64")
+    result["Rule_Score"] = rule_score(rules.fillna(0.0)).astype("float64")
+    result["Final_Risk_Score"] = final.astype("float64")
     for name in RULE_NAMES:
-        result[name] = features[name]
-    result["Primary_Reason"] = primary_reason(result, threshold, RULE_NAMES, RULE_DESCRIPTIONS)
+        result[name] = rules[name].fillna(0.0).astype("float64")
+    result = result[valid]
+    result.index = pd.DatetimeIndex(result.index.get_level_values("Date"), name="Timestamp")
+    result["Primary_Reason"] = primary_reason(
+        result, threshold, RULE_NAMES, RULE_DESCRIPTIONS, bundle.detector_name
+    )
     result = result[OUTPUT_COLUMNS]
-
     n_flagged = int((result["Primary_Reason"] != BELOW_THRESHOLD).sum())
-    logger.info("scored", extra={"rows": len(result), "flagged": n_flagged, "threshold": threshold})
+    logger.info(
+        "scored",
+        extra={
+            "rows": len(result),
+            "skipped_invalid_days": int((~valid).sum()),
+            "flagged": n_flagged,
+            "threshold": threshold,
+        },
+    )
     return result

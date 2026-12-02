@@ -5,9 +5,9 @@ Layout::
     <root>/
       ACTIVE                      # text file containing the active version
       <version>/
-        model.joblib              # scaler, PCA, IsolationForest
-        calibration.json          # fixed normalisation bounds + hourly profile
-        metadata.json             # version, created_at, data window, params, versions
+        model.joblib              # calibrated detector + fitted rule explainer
+        calibration.json          # score reference quantiles + rule bounds (readable copy)
+        metadata.json             # version, detector, created_at, data window, versions
 """
 
 from __future__ import annotations
@@ -30,9 +30,8 @@ import pandas as pd
 import sklearn
 
 import gridpulse
-from gridpulse.features.calibration import Calibration
 from gridpulse.features.rules import RULE_NAMES
-from gridpulse.model.train import ModelBundle, TrainParams
+from gridpulse.model.train import ModelBundle
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +68,9 @@ class ModelRegistry:
             "version": version,
             "created_at": datetime.now(UTC).isoformat(),
             "data_window": bundle.data_window,
-            "params": bundle.params_dict(),
-            "backend": bundle.backend,
+            "detector": bundle.detector_name,
+            "params": bundle.params,
             "rule_names": RULE_NAMES,
-            "pca_components": int(bundle.pca.n_components_),
             "gridpulse_version": gridpulse.__version__,
             "sklearn_version": sklearn.__version__,
             "numpy_version": np.__version__,
@@ -81,13 +79,16 @@ class ModelRegistry:
         }
         tmp = Path(tempfile.mkdtemp(prefix=f".{version}-", dir=self.root))
         try:
-            joblib.dump(
-                {"scaler": bundle.scaler, "pca": bundle.pca, "iforest": bundle.iforest},
-                tmp / "model.joblib",
-            )
-            (tmp / "calibration.json").write_text(
-                json.dumps(bundle.calibration.to_dict(), indent=2)
-            )
+            joblib.dump({"detector": bundle.detector, "rules": bundle.rules}, tmp / "model.joblib")
+            ref = bundle.detector.reference
+            calibration = {
+                "reference_size": int(ref.size),
+                "reference_quantiles": {
+                    str(q): float(np.quantile(ref, q)) for q in (0.5, 0.9, 0.95, 0.99)
+                },
+                "rule_bounds": {k: [b.lo, b.hi] for k, b in bundle.rules.bounds.items()},
+            }
+            (tmp / "calibration.json").write_text(json.dumps(calibration, indent=2))
             (tmp / "metadata.json").write_text(json.dumps(metadata, indent=2))
             os.replace(tmp, target)
         except BaseException:
@@ -143,14 +144,10 @@ class ModelRegistry:
             )
         d = self._dir(version)
         objs = joblib.load(d / "model.joblib")
-        calibration = Calibration.from_dict(json.loads((d / "calibration.json").read_text()))
         bundle = ModelBundle(
-            scaler=objs["scaler"],
-            pca=objs["pca"],
-            iforest=objs["iforest"],
-            calibration=calibration,
-            params=TrainParams(**meta["params"]),
-            backend=meta.get("backend", "scikit-learn"),
+            detector=objs["detector"],
+            rules=objs["rules"],
+            params=meta.get("params", {}),
             data_window=meta.get("data_window", {}),
         )
         return version, bundle

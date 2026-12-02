@@ -100,10 +100,9 @@ async def create_job(
     db: DbDep,
     blob: BlobDep,
     redis: RedisDep,
-    file: Annotated[UploadFile, File(description="UCI .txt or per-meter CSV/Parquet")],
-    n_meters: Annotated[int | None, Form(ge=1, le=10_000)] = None,
+    file: Annotated[UploadFile, File(description="CEEW CSV or per-meter CSV/Parquet")],
     threshold: Annotated[float | None, Form(ge=0, le=1)] = None,
-    source: Annotated[str | None, Form(pattern="^(uci|meters)$")] = None,
+    source: Annotated[str | None, Form(pattern="^(ceew|meters)$")] = None,
     model_version: Annotated[str | None, Form(max_length=64)] = None,
 ) -> JobCreated:
     declared = request.headers.get("content-length")
@@ -119,9 +118,8 @@ async def create_job(
         if detected is None:
             raise HTTPException(
                 status_code=415,
-                detail="unrecognised file: expected a UCI household power file or a "
-                "per-meter CSV/Parquet with meter_id,timestamp,Global_active_power,"
-                "Voltage,Global_intensity",
+                detail="unrecognised file: expected a CEEW smart-meter CSV or a "
+                "per-meter CSV/Parquet with meter_id,timestamp,kWh[,voltage,current]",
             )
         if source is not None and source != detected:
             raise HTTPException(
@@ -138,7 +136,7 @@ async def create_job(
                 progress=0,
                 message="Queued",
                 source=detected,
-                n_meters=n_meters or settings.n_meters,
+                n_meters=0,
                 threshold=settings.alert_threshold if threshold is None else threshold,
                 original_filename=(file.filename or "")[:255] or None,
                 input_key=input_key,
@@ -194,7 +192,8 @@ def get_alerts(
         AlertRow(
             Timestamp=a.timestamp,
             Meter_ID=a.meter_id,
-            Isolation_Forest_Score=a.isolation_forest_score,
+            Detector=a.detector,
+            Detector_Score=a.detector_score,
             Rule_Score=a.rule_score,
             Final_Risk_Score=a.final_risk_score,
             Primary_Reason=a.primary_reason,

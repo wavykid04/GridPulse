@@ -13,7 +13,7 @@ from rq import Queue
 from sqlalchemy import delete, insert
 
 from gridpulse.config import Settings, get_settings
-from gridpulse.data.sources import load_hourly
+from gridpulse.data.sources import load_days
 from gridpulse.features.rules import RULE_NAMES
 from gridpulse.model.registry import ModelRegistry
 from gridpulse.model.score import score
@@ -56,16 +56,18 @@ def _alert_rows(job_id: str, result: pd.DataFrame, limit: int) -> list[dict[str,
             "job_id": job_id,
             "timestamp": ts,
             "meter_id": str(meter),
-            "isolation_forest_score": float(iso),
+            "detector": str(det),
+            "detector_score": float(ds),
             "rule_score": float(rs),
             "final_risk_score": float(fs),
             "primary_reason": str(reason),
             "rules": r,
         }
-        for ts, meter, iso, rs, fs, reason, r in zip(
+        for ts, meter, det, ds, rs, fs, reason, r in zip(
             timestamps,
             top["Meter_ID"],
-            top["Isolation_Forest_Score"],
+            top["Detector"],
+            top["Detector_Score"],
             top["Rule_Score"],
             top["Final_Risk_Score"],
             top["Primary_Reason"],
@@ -76,7 +78,7 @@ def _alert_rows(job_id: str, result: pd.DataFrame, limit: int) -> list[dict[str,
 
 
 def run_scoring_job(job_id: str) -> None:
-    """Score the uploaded file of ``job_id`` with the active (or pinned) model."""
+    """Score the uploaded file of ``job_id`` with the active (or pinned) model's detector."""
     settings = get_settings()
     db = get_database(settings.database_url)
     blob = get_blob_store(settings)
@@ -87,7 +89,7 @@ def run_scoring_job(job_id: str) -> None:
             if job is None:
                 raise LookupError(f"job {job_id} not found")
             input_key, source = job.input_key, job.source
-            n_meters, threshold, pinned = job.n_meters, job.threshold, job.model_version
+            threshold, pinned = job.threshold, job.model_version
         _update(db, job_id, status=JobState.running, progress=5, message="Loading model")
         version, bundle = ModelRegistry(settings.model_dir).load(pinned)
 
@@ -95,22 +97,10 @@ def run_scoring_job(job_id: str) -> None:
             local_in = Path(tmp) / "input"
             blob.get_file(input_key, local_in)
             _update(db, job_id, progress=20, message="Preprocessing", model_version=version)
-            df = load_hourly(
-                local_in,
-                source="meters" if source == "meters" else "uci",
-                n_meters=n_meters,
-                chunksize=settings.chunksize,
-                seed=settings.synthetic_seed,
-            )
+            days = load_days(local_in, source="ceew" if source == "ceew" else "meters")
+            _update(db, job_id, n_meters=len(days.meters))
             _update(db, job_id, progress=60, message="Scoring")
-            result = score(
-                df,
-                bundle,
-                threshold=threshold,
-                if_weight=settings.if_weight,
-                rule_weight=settings.rule_weight,
-                rule_weights=settings.rule_weights,
-            )
+            result = score(days, bundle, threshold=threshold)
             _update(db, job_id, progress=85, message="Saving results")
             local_out = Path(tmp) / "result.parquet"
             result.to_parquet(local_out)
