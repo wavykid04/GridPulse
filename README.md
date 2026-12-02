@@ -120,6 +120,17 @@ image include only the lightweight detectors.
 
 ## Results
 
+> **These results predate the latest detector changes.** Since this run the
+> code has gained: a validation window (the last 61 days of the training
+> period, separate injection seeds 1000-1004) that picks each detector's
+> score orientation (`abs`, or `@under` = only consumption below expectation,
+> for `forecast`, `chronos`, `autoencoder` and `matrix_profile`; plus a sign
+> flip); rule R8 (day's profile vs the meter's own trailing 30-day shape,
+> aimed at f6); and validation-weighted (`ensemble_weighted`) and top-3
+> (`ensemble_top3`) ensembles. A re-run with `gridpulse evaluate --seeds 5`
+> was started but stopped because the machine ran low on memory, so the
+> table below is still the previous run and does not reflect those changes.
+
 Copied verbatim from [`reports/results.md`](reports/results.md) (67 of 84
 meters kept, 17 dropped for having fewer than 60 valid training days or
 fewer than 30 valid evaluation days; 16,967 training and 8,047 evaluation
