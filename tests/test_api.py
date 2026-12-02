@@ -35,6 +35,8 @@ def test_summary_returns_computed_values(tmp_path, monkeypatch):
         summary = r.json()
 
         result = pd.read_csv(tmp_path / f"results_{job_id}.csv", index_col=0)
+        assert (tmp_path / "models" / "ACTIVE").exists()
+        assert (tmp_path / "models" / "ACTIVE").exists()
         assert summary["total_records"] == len(result)
         assert sum(b["count"] for b in summary["score_distribution"]) == len(result)
         assert len(summary["score_distribution"]) == 10

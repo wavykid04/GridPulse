@@ -5,11 +5,13 @@ from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPExcept
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Dict
 
-# Import your existing modules
-from data_prep import prepare_data
-from feature_engineering import compute_all_rules, RULE_NAMES
-from ml_pipeline import run_ml_pipeline
-from scoring import compute_final_score, build_output
+from gridpulse.data.sources import load_hourly
+from gridpulse.model.registry import ModelRegistry
+from gridpulse.model.score import score
+from gridpulse.model.train import TrainParams, train
+from gridpulse.scoring.summary import build_summary
+
+MODEL_DIR = os.environ.get("GRIDPULSE_MODEL_DIR", "models")
 
 app = FastAPI()
 
@@ -24,80 +26,17 @@ app.add_middleware(
 # In-memory store for job status (In production, use Redis/Database)
 jobs: Dict[str, dict] = {}
 
-def build_summary(final_df: pd.DataFrame, thresh: float) -> dict:
-    """Compute dashboard summary data from the scored output."""
-    final_df = final_df.copy()
-    final_df.index = pd.to_datetime(final_df.index)
-    score = final_df["Final_Risk_Score"]
-    flagged = score >= thresh
-
-    # Timeline (6-hour intervals)
-    risk_series = final_df.resample("6h")["Final_Risk_Score"].mean().fillna(0)
-    risk_over_time = [{"t": str(t), "score": float(s)} for t, s in risk_series.items()]
-
-    # Score distribution (renderDist in dashboard.html)
-    bins = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-    dist_counts = (
-        pd.cut(score, bins=bins, include_lowest=True).value_counts().sort_index()
-    )
-    score_distribution = [
-        {"bucket": f"{b.left:.1f}-{b.right:.1f}", "count": int(c)}
-        for b, c in zip(dist_counts.index, dist_counts.values)
-    ]
-
-    # Meter risk index (renderMeterTable in dashboard.html)
-    meter_table = (
-        final_df.groupby("Meter_ID")["Final_Risk_Score"].max()
-        .sort_values(ascending=False).head(10)
-    )
-    meter_risk_table = [
-        {"Meter_ID": m.item() if hasattr(m, "item") else m, "max_score": float(s)}
-        for m, s in meter_table.items()
-    ]
-
-    return {
-        "total_records": len(final_df),
-        "total_flagged": int(flagged.sum()),
-        "flag_rate_pct": float(flagged.mean() * 100) if len(final_df) else 0.0,
-        "n_high_risk_meters": int(final_df.loc[flagged, "Meter_ID"].nunique()),
-        "max_final_score": float(score.max()),
-        "avg_final_score": float(score.mean()),
-        "rule_contributions": {
-            r.split("_", 1)[0]: float(final_df[r].mean())
-            for r in RULE_NAMES if r in final_df.columns
-        },
-        "risk_over_time": risk_over_time,
-        "score_distribution": score_distribution,
-        "meter_risk_table": meter_risk_table,
-    }
-
-
 def process_pipeline(job_id: str, file_path: str, n_meters: int, contam: float, thresh: float):
     try:
         jobs[job_id].update({"status": "processing", "progress": 10, "message": "Cleaning data..."})
-        df = prepare_data(file_path, n_meters=n_meters)
-        
-        jobs[job_id].update({"progress": 30, "message": "Applying 7 heuristic rules..."})
-        features = compute_all_rules(df)
-        
-        rule_columns = list(RULE_NAMES)
-        
-        jobs[job_id].update({"progress": 60, "message": "Running PCA & Isolation Forest..."})
-        ml_output = run_ml_pipeline(features, rule_cols=rule_columns, contamination=contam)
-        
-        # --- FIX 1: Align ML scores with the features index to prevent NaNs ---
-        raw_scores = ml_output[0] if isinstance(ml_output, tuple) else ml_output['scores']
-        ml_scores = pd.Series(raw_scores, index=features.index) 
-
-        jobs[job_id].update({"progress": 85, "message": "Calculating final risk scores..."})
-        
-        final_df = build_output(
-            features=features, 
-            iso_scores=ml_scores, 
-            rule_cols=rule_columns, 
-            threshold=thresh
-        )
-        
+        df = load_hourly(file_path, n_meters=n_meters)
+        registry = ModelRegistry(MODEL_DIR)
+        if registry.active_version() is None:
+            jobs[job_id].update({"progress": 40, "message": "Training reference model..."})
+            registry.save(train(df, TrainParams(contamination=contam)))
+        _, bundle = registry.load()
+        jobs[job_id].update({"progress": 70, "message": "Scoring..."})
+        final_df = score(df, bundle, threshold=thresh)
         result_file = f"results_{job_id}.csv"
         final_df.to_csv(result_file)
 

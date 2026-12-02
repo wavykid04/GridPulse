@@ -1,11 +1,8 @@
-import os
-import sys
 
 import numpy as np
 import pandas as pd
 import pytest
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 
 @pytest.fixture
@@ -35,9 +32,9 @@ def hourly_df():
     return df
 
 
-def write_uci_file(path, n_minutes=3 * 24 * 60, negative_rows=()):
+def write_uci_file(path, n_minutes=3 * 24 * 60, negative_rows=(), seed=1):
     """Write a small file in the UCI household_power_consumption format."""
-    rng = np.random.default_rng(1)
+    rng = np.random.default_rng(seed)
     ts = pd.date_range("2024-01-01", periods=n_minutes, freq="1min")
     power = np.abs(1.0 + 0.5 * np.sin(np.arange(n_minutes) / 300) + rng.normal(0, 0.1, n_minutes))
     power[list(negative_rows)] = -1.5

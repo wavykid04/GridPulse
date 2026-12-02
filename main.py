@@ -28,16 +28,13 @@ import time
 import sys
 import os
 
-# ── Make local modules importable ───────────────────────────────────────────
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
-from data_prep          import prepare_data, print_ram
-from feature_engineering import compute_all_rules, RULE_NAMES
-from ml_pipeline        import run_ml_pipeline, save_artefacts
-from scoring            import (
-    build_output, save_output, save_alerts_only,
-    top_alerts, print_summary
-)
+from gridpulse.data.sources import load_hourly  # noqa: E402
+from gridpulse.model.registry import ModelRegistry  # noqa: E402
+from gridpulse.model.score import score  # noqa: E402
+from gridpulse.model.train import TrainParams, train  # noqa: E402
+from gridpulse.scoring.summary import flagged_rows  # noqa: E402
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -93,50 +90,20 @@ def parse_args() -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> None:
     t0 = time.time()
-
-    # ── MODULE 1: Data Prep ───────────────────────────────────────────────
-    df_hourly = prepare_data(
-        filepath=args.data,
-        chunksize=args.chunksize,
-        n_meters=args.meters,
-    )
-    print_ram("after Module 1")
-
-    # ── MODULE 2: Feature Engineering ────────────────────────────────────
-    features = compute_all_rules(df_hourly)
-    del df_hourly   # free raw data — features is our working set now
-    print_ram("after Module 2")
-
-    # ── MODULE 3: ML Pipeline ─────────────────────────────────────────────
-    iso_scores, artefacts = run_ml_pipeline(
-        features=features,
-        rule_cols=RULE_NAMES,
-        variance_threshold=args.pca_variance,
+    df = load_hourly(args.data, n_meters=args.meters, chunksize=args.chunksize)
+    bundle = train(df, TrainParams(
         n_estimators=args.n_estimators,
         contamination=args.contamination,
-    )
-    print_ram("after Module 3")
-
+        pca_variance=args.pca_variance,
+    ))
     if args.save_models:
-        save_artefacts(artefacts, output_dir="models/")
-
-    # ── MODULE 4: Scoring & Output ────────────────────────────────────────
-    result = build_output(
-        features=features,
-        iso_scores=iso_scores,
-        rule_cols=RULE_NAMES,
-        threshold=args.threshold,
-    )
-    print_ram("after Module 4")
-
-    save_output(result, filepath=args.output)
-    save_alerts_only(result, filepath=args.alerts, threshold=args.threshold)
-
-    print_summary(result, threshold=args.threshold)
-
-    elapsed = time.time() - t0
-    print(f"\n  Total runtime: {elapsed:.1f}s  ({elapsed/60:.1f} min)")
-    print("  Done.")
+        version = ModelRegistry("models").save(bundle)
+        print(f"Saved model version {version}")
+    result = score(df, bundle, threshold=args.threshold)
+    result.to_csv(args.output, float_format="%.4f")
+    result[result["Final_Risk_Score"] >= args.threshold].to_csv(args.alerts, float_format="%.4f")
+    print(flagged_rows(result).head(10).to_string())
+    print(f"Total runtime: {time.time() - t0:.1f}s")
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
