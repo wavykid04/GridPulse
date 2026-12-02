@@ -39,10 +39,16 @@ class ChronosDetector(Detector):
     description = "Chronos-Bolt (small) zero-shot forecast residual"
     independent = True
     context_days = 7
+    directions = ("abs", "under")
 
     def __init__(
-        self, model_id: str = DEFAULT_MODEL, batch_size: int = 128, pipeline: Any = None
+        self,
+        model_id: str = DEFAULT_MODEL,
+        batch_size: int = 128,
+        pipeline: Any = None,
+        direction: str = "abs",
     ) -> None:
+        self.set_direction(direction)
         self.model_id = model_id
         self.batch_size = batch_size
         self._pipeline = pipeline
@@ -109,7 +115,8 @@ class ChronosDetector(Detector):
         if not contexts:
             return out
         pred = self._median_forecast(contexts)
-        err = np.abs(np.vstack(targets) - pred)
+        diff = pred - np.vstack(targets)  # > 0 where actual is below the forecast
+        err = diff if self.direction == "under" else np.abs(diff)
         with np.errstate(invalid="ignore"):
             per_day = np.nansum(err, axis=1) / np.isfinite(err).sum(axis=1)
         out.iloc[positions] = per_day / np.asarray(scales)

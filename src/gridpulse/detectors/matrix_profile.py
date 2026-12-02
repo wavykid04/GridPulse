@@ -29,8 +29,10 @@ class MatrixProfileDetector(Detector):
     description = "Matrix Profile discords vs own training history, window = 1 day (stumpy)"
     independent = True
     context_days = 1
+    directions = ("abs", "under")
 
-    def __init__(self, max_reference_days: int = 180) -> None:
+    def __init__(self, max_reference_days: int = 180, direction: str = "abs") -> None:
+        self.set_direction(direction)
         self.max_reference_days = max_reference_days
         self.reference: dict[str, np.ndarray] = {}
         self.scale: dict[str, float] = {}
@@ -74,5 +76,9 @@ class MatrixProfileDetector(Detector):
             padded = np.full(n_days * M, np.nan)
             padded[: min(len(dist), n_days * M)] = dist[: n_days * M]
             daily = np.nanmax(padded.reshape(n_days, M), axis=1) / max(scale, 1e-6)
+            if self.direction == "under":  # discord counts only if the day is below usual
+                ref_days = ref[: len(ref) // M * M].reshape(-1, M)
+                ref_level = float(np.nanmedian(np.nansum(ref_days, axis=1)))
+                daily = np.where(q.sum(axis=1) < ref_level, daily, -daily)
             out[rows] = daily
         return out.where(days.valid_days())

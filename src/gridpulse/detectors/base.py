@@ -38,6 +38,16 @@ class Detector(ABC):
     independent: ClassVar[bool] = False
     context_days: ClassVar[int] = 60
     self_calibrating: ClassVar[bool] = False
+    # Supported score directions. "abs": any deviation is anomalous (default).
+    # "under": only consumption *below* what the detector expected scores high,
+    # which is the domain-appropriate direction for theft by under-registration.
+    directions: ClassVar[tuple[str, ...]] = ("abs",)
+    direction: str = "abs"
+
+    def set_direction(self, direction: str) -> None:
+        if direction not in self.directions:
+            raise ValueError(f"{self.name} supports directions {self.directions}")
+        self.direction = direction
 
     @abstractmethod
     def fit(self, days: MeterDays) -> Detector: ...
@@ -111,9 +121,10 @@ class CalibratedDetector:
     detectors and runs, and roughly "share of normal days scoring lower".
     """
 
-    def __init__(self, detector: Detector, reference: np.ndarray) -> None:
+    def __init__(self, detector: Detector, reference: np.ndarray, sign: float = 1.0) -> None:
         self.detector = detector
         self.reference = np.sort(np.asarray(reference, dtype="float64"))
+        self.sign = sign
 
     @property
     def name(self) -> str:
@@ -121,12 +132,17 @@ class CalibratedDetector:
 
     @classmethod
     def fit(
-        cls, detector: Detector, days: MeterDays, cal_fraction: float = CAL_FRACTION
+        cls,
+        detector: Detector,
+        days: MeterDays,
+        cal_fraction: float = CAL_FRACTION,
+        sign: float = 1.0,
     ) -> CalibratedDetector:
+        """``sign=-1`` flips the score orientation (chosen on validation, see eval)."""
         cal_start = split_dates(days, cal_fraction)
         fit_days = days if detector.self_calibrating else days.between(None, cal_start)
         detector.fit(fit_days)
-        raw = detector.score(days)
+        raw = sign * detector.score(days)
         in_cal = (days.dates >= cal_start) & days.valid_days().to_numpy()
         ref = raw.to_numpy()[in_cal]
         ref = ref[np.isfinite(ref)]
@@ -139,10 +155,10 @@ class CalibratedDetector:
         logger.info(
             "detector fitted", extra={"detector": detector.name, "reference_size": int(ref.size)}
         )
-        return cls(detector, ref)
+        return cls(detector, ref, sign)
 
     def score(self, days: MeterDays) -> pd.Series:
-        return self.detector.score(days)
+        return getattr(self, "sign", 1.0) * self.detector.score(days)
 
     def calibrate(self, raw: pd.Series) -> pd.Series:
         values = raw.to_numpy(dtype="float64")

@@ -91,8 +91,12 @@ class ForecastDetector(Detector):
     description = "LightGBM forecaster (lags + calendar + Indian holidays); residual per day"
     independent = True
     context_days = 14
+    directions = ("abs", "under")
 
-    def __init__(self, max_train_rows: int = 400_000, random_state: int = 42) -> None:
+    def __init__(
+        self, max_train_rows: int = 400_000, random_state: int = 42, direction: str = "abs"
+    ) -> None:
+        self.set_direction(direction)
         self.max_train_rows = max_train_rows
         self.random_state = random_state
         self.model: Any = None
@@ -140,5 +144,8 @@ class ForecastDetector(Detector):
             sy, sp = np.nansum(y, axis=1), np.nansum(p, axis=1)
             level = np.abs(sp - sy) / np.maximum(sp, 1e-3)
             shape = np.nansum(np.abs(y - p), axis=1) / np.maximum(sp, 1e-3)
-            per_day = np.where(n > 0, level + shape, np.nan)
+            if self.direction == "under":  # actual below forecast scores high
+                per_day = np.where(n > 0, (sp - sy) / np.maximum(sp, 1e-3), np.nan)
+            else:
+                per_day = np.where(n > 0, level + shape, np.nan)
         return self._series(per_day, days).where(days.valid_days())

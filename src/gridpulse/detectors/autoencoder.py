@@ -58,10 +58,17 @@ class AutoencoderDetector(Detector):
     description = "1-D conv autoencoder reconstruction error (PyTorch, CPU)"
     independent = True
     context_days = 0
+    directions = ("abs", "under")
 
     def __init__(
-        self, latent: int = 8, epochs: int = 30, batch_size: int = 256, random_state: int = 42
+        self,
+        latent: int = 8,
+        epochs: int = 30,
+        batch_size: int = 256,
+        random_state: int = 42,
+        direction: str = "abs",
     ) -> None:
+        self.set_direction(direction)
         self.latent = latent
         self.epochs = epochs
         self.batch_size = batch_size
@@ -120,5 +127,10 @@ class AutoencoderDetector(Detector):
         model.eval()
         X = torch.from_numpy(self._inputs(days)).unsqueeze(1)
         with torch.no_grad():
-            err = ((model(X) - X) ** 2).mean(dim=(1, 2)).numpy() if len(X) else np.empty(0)
+            if not len(X):
+                err = np.empty(0)
+            elif self.direction == "under":  # input below its reconstruction
+                err = (model(X) - X).mean(dim=(1, 2)).numpy()
+            else:
+                err = ((model(X) - X) ** 2).mean(dim=(1, 2)).numpy()
         return self._series(err, days).where(days.valid_days())
