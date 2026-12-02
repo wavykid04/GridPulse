@@ -68,6 +68,33 @@ def breakdown_table(summary: dict[str, Any], key: str, names: list[str]) -> str:
     return "\n".join(rows)
 
 
+def validation_section(val: dict[str, Any] | None) -> list[str]:
+    if not val:
+        return []
+    lines = [
+        "## Validation choices (made before looking at the evaluation window)",
+        "",
+        f"Validation window {val['val_start']} to {val['val_end']} (exclusive), the end of the "
+        f"training period; detectors fitted on training days before it; theft injected with "
+        f"seeds 1000-1004 into {val['n_meters']} eligible meters. Orientation per detector = "
+        "best validation meter-day PR-AUC over direction (`abs` = any deviation, `@under` = "
+        "only consumption below expectation) and sign (`-` = flipped). Floors keep their "
+        "definition. Weights for `ensemble_weighted` = max(0, val PR-AUC - random); "
+        f"`ensemble_top3` = {', '.join(val['top3'])}.",
+        "",
+        "| Detector | Chosen | Val PR-AUC (chosen) | Val PR-AUC (abs, +) | Weight |",
+        "|---|---|---|---|---|",
+    ]
+    for name, c in sorted(val["choices"].items(), key=lambda kv: -kv[1]["val_pr_auc"]):
+        w = val["weights"].get(name)
+        lines.append(
+            f"| {name} | `{c['spec']}` | {c['val_pr_auc']:.3f} | "
+            f"{c['val_pr_auc_default']:.3f} | {'' if w is None else f'{w:.3f}'} |"
+        )
+    lines.append("")
+    return lines
+
+
 # ----------------------------------------------------------------- real data
 def real_data_check(
     days: MeterDays, scores: pd.Series, split: pd.Timestamp, top: int = 10, window: int = 7
@@ -289,6 +316,7 @@ def write_reports(result: dict[str, Any], out_dir: str | Path) -> dict[str, Any]
         "from attack start to that first hit. VUS-PR is a simplified re-implementation "
         "(buffer 0-7 days, no existence reward).",
         "",
+        *validation_section(result.get("validation")),
         "## Per attack family: meter-day ROC-AUC (positives of that family vs all clean days)",
         "",
         breakdown_table(summary, "per_attack_day_roc_auc", real),

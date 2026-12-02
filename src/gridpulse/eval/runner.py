@@ -6,14 +6,17 @@ Protocol
    ``[train_start, eval_end)``.
 2. Drop meters with fewer than ``min_train_days`` valid days in the training
    window or ``min_eval_days`` in the evaluation window.
-3. Fit every detector once on the (clean) training window as a
+3. Choose score orientation per detector and ensemble weights on a
+   validation window carved from the end of the training period
+   (:mod:`gridpulse.eval.validation`; separate seeds, no evaluation data).
+4. Fit every detector once on the (clean) training window as a
    :class:`CalibratedDetector` (fit on the first 80 % of training dates,
    reference scores from the last 20 %).
-4. For each seed, inject theft into ``frac`` of the meters inside the
+5. For each seed, inject theft into ``frac`` of the meters inside the
    evaluation window, score, and compute metrics on valid evaluation
    meter-days. Detectors whose scores are per-meter independent are only
    rescored for the injected meters (identical result, much faster).
-5. Report mean and std over seeds.
+6. Report mean and std over seeds.
 """
 
 from __future__ import annotations
@@ -27,10 +30,11 @@ import numpy as np
 import pandas as pd
 
 from gridpulse.data.days import MeterDays
-from gridpulse.detectors.base import CalibratedDetector, create
-from gridpulse.detectors.ensemble import DEFAULT_MEMBERS, rank_average
+from gridpulse.detectors.base import CalibratedDetector
+from gridpulse.detectors.ensemble import DEFAULT_MEMBERS, build, rank_average
 from gridpulse.eval import metrics as mt
 from gridpulse.eval.inject import ATTACKS, Injection, inject
+from gridpulse.eval.validation import ValidationResult, validate
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,7 @@ class EvalConfig:
     min_eval_days: int = 30
     detectors: tuple[str, ...] = DETECTORS
     max_meters: int | None = None  # optional subsample for speed
+    val_days: int = 61  # validation window = last val_days of the training period
 
 
 @dataclass
@@ -102,12 +107,16 @@ def prepare(days: MeterDays, cfg: EvalConfig) -> tuple[MeterDays, dict[str, Any]
     return days, report
 
 
-def fit_all(train: MeterDays, names: tuple[str, ...]) -> FittedSet:
+def fit_all(
+    train: MeterDays, names: tuple[str, ...], specs: dict[str, str] | None = None
+) -> FittedSet:
+    """Fit each detector with the orientation chosen on validation (``specs``)."""
     out = FittedSet()
     for name in names:
         t0 = time.perf_counter()
         try:
-            out.calibrated[name] = CalibratedDetector.fit(create(name), train)
+            det, sign = build((specs or {}).get(name, name))
+            out.calibrated[name] = CalibratedDetector.fit(det, train, sign=sign)
         except ImportError as exc:
             out.skipped[name] = f"optional dependency missing: {exc}"
             logger.warning("detector skipped", extra={"detector": name, "reason": str(exc)})
@@ -147,14 +156,28 @@ def score_set(
     return out
 
 
-def add_ensembles(scores: dict[str, pd.Series]) -> dict[str, pd.Series]:
+def add_ensembles(
+    scores: dict[str, pd.Series], val: ValidationResult | None = None
+) -> dict[str, pd.Series]:
+    """Plain ensembles plus the validation-weighted / top-3 ones.
+
+    Members enter with the orientation chosen on validation. Weights come from
+    ``val`` only (fitted on the validation window, never on evaluation data).
+    """
+    base = {n: s for n, s in scores.items() if n not in FLOORS}
     scores = dict(scores)
-    core = [scores[m] for m in DEFAULT_MEMBERS if m in scores]
+    core = [base[m] for m in DEFAULT_MEMBERS if m in base]
     if core:
         scores["ensemble"] = rank_average(core)
-    allm = [s for n, s in scores.items() if n not in FLOORS and n != "ensemble"]
-    if len(allm) > len(core):
-        scores["ensemble_all"] = rank_average(allm)
+    if len(base) > len(core):
+        scores["ensemble_all"] = rank_average(list(base.values()))
+    if val is not None:
+        w = {n: v for n, v in val.weights.items() if n in base}
+        if w:
+            scores["ensemble_weighted"] = rank_average([base[n] for n in w], list(w.values()))
+        top = [n for n in val.top3 if n in base]
+        if top:
+            scores["ensemble_top3"] = rank_average([base[n] for n in top])
     return scores
 
 
@@ -255,7 +278,11 @@ def run(days_all: MeterDays, cfg: EvalConfig) -> dict[str, Any]:
     train = days.between(None, split)
     logger.info("evaluation data", extra=data_report)
 
-    fitted = fit_all(train, cfg.detectors)
+    t0 = time.perf_counter()
+    val = validate(train, split, cfg.detectors, val_days=cfg.val_days, frac=cfg.frac)
+    val_seconds = round(time.perf_counter() - t0, 1)
+    specs = {n: c["spec"] for n, c in val.choices.items()}
+    fitted = fit_all(train, cfg.detectors, specs)
     valid_eval = days.valid_days()[days.dates >= split]
 
     t0 = time.perf_counter()
@@ -270,7 +297,7 @@ def run(days_all: MeterDays, cfg: EvalConfig) -> dict[str, Any]:
         inj_days, injections, labels = inject(days, split, eval_end, rng, frac=cfg.frac)
         changed = sorted({i.meter for i in injections})
         scores = score_set(fitted, inj_days, split, clean=clean, changed=changed)
-        scores = add_ensembles(scores)
+        scores = add_ensembles(scores, val)
         lab = labels.reindex(valid_eval.index).fillna(False).astype(bool)
         per_seed.append(evaluate_seed(scores, lab, valid_eval, injections, cfg.budget))
         injections_log.extend({"seed": seed, **i.to_dict()} for i in injections)
@@ -284,7 +311,7 @@ def run(days_all: MeterDays, cfg: EvalConfig) -> dict[str, Any]:
         logger.info("seed done", extra={"seed": seed, "injected_meters": len(changed)})
 
     summary = aggregate(per_seed)
-    clean_all = add_ensembles(clean)
+    clean_all = add_ensembles(clean, val)
     return {
         "config": {k: (list(v) if isinstance(v, tuple) else v) for k, v in cfg.__dict__.items()},
         "data": data_report,
@@ -292,6 +319,8 @@ def run(days_all: MeterDays, cfg: EvalConfig) -> dict[str, Any]:
         "detectors_skipped": fitted.skipped,
         "fit_seconds": fitted.fit_seconds,
         "clean_scoring_seconds": clean_seconds,
+        "validation": val.to_dict(),
+        "validation_seconds": val_seconds,
         "summary": summary,
         "per_seed": per_seed,
         "injections": injections_log,

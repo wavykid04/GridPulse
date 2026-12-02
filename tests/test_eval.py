@@ -87,9 +87,20 @@ def test_detection_delay():
     assert d == {"A": 2.0}
 
 
-def test_runner_end_to_end(clean_days, tmp_path):
+def test_runner_end_to_end(clean_days, tmp_path, monkeypatch):
+    """Also checks that orientation and ensemble weights never see evaluation data."""
     pytest.importorskip("matplotlib")
+    from gridpulse.eval import runner
     from gridpulse.eval.report import write_reports
+
+    seen = []
+    real_validate = runner.validate
+
+    def spy(train, split, *args, **kwargs):
+        seen.append(train.dates.max())
+        return real_validate(train, split, *args, **kwargs)
+
+    monkeypatch.setattr(runner, "validate", spy)
 
     cfg = EvalConfig(
         train_start="2024-01-01",
@@ -100,11 +111,17 @@ def test_runner_end_to_end(clean_days, tmp_path):
         min_train_days=20,
         min_eval_days=10,
         detectors=("random", "drop30", "rules", "ecod", "peer", "forecast"),
+        val_days=20,
     )
     result = run(clean_days, cfg)
     assert result["data"]["meters_kept"] == 10
     s = result["summary"]
-    assert {"random", "rules", "ensemble"} <= set(s)
+    assert {"random", "rules", "ensemble", "ensemble_top3"} <= set(s)
+    val = result["validation"]
+    assert val["val_end"] == str(SPLIT.date())
+    assert set(val["choices"]) == set(cfg.detectors)
+    assert val["choices"]["random"]["spec"] == "random"  # floors keep their definition
+    assert len(seen) == 1 and seen[0] < SPLIT  # validation got training days only
     for row in s.values():
         assert 0 <= row["day_roc_auc"]["mean"] <= 1
     public = write_reports(result, tmp_path)
@@ -113,3 +130,10 @@ def test_runner_end_to_end(clean_days, tmp_path):
     assert loaded["best_detector"] == public["best_detector"]
     assert len(loaded["real_data_top_windows"]) > 0
     assert "| Detector |" in (tmp_path / "results.md").read_text(encoding="utf-8")
+
+
+def test_validation_refuses_eval_window(clean_days):
+    from gridpulse.eval.validation import validate
+
+    with pytest.raises(ValueError):
+        validate(clean_days, SPLIT, ("rules",), val_days=20)
